@@ -1,0 +1,81 @@
+[project]
+name = "expect-observe"
+version = "0.1.0"
+description = "A framework for state-machine programming."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcos Bressan" }]
+keywords = ["state-machine", "automation", "browser", "playwright", "selenium"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/bressanmarcos/ExpectObserve"
+Repository = "https://github.com/bressanmarcos/ExpectObserve"
+Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "ty>=0.0.1a1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/expect_observe"]
+
+[tool.ruff]
+target-version = "py311"
+src = ["src", "tests", "examples"]
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "D",    # pydocstyle
+    "ANN",  # flake8-annotations
+    "SIM",  # flake8-simplify
+    "TCH",  # flake8-type-checking
+    "PTH",  # flake8-use-pathlib
+    "RUF",  # ruff-specific
+]
+ignore = [
+    "D203",   # incompatible with D211
+    "D213",   # incompatible with D212
+    "ANN401", # page and context objects are dynamically typed
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["D", "ANN", "RUF012"]
+# State.transitions is a ClassVar definition on the base class, so a
+# dict literal in a subclass is the declaration, not a mutable default.
+"examples/**/*.py" = ["RUF012"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
