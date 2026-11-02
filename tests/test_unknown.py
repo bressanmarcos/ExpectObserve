@@ -1,0 +1,262 @@
+"""Transient unknown grace: warn once, ride through, then anomaly."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+import pytest
+
+from expect_observe import (
+    Anomaly,
+    AsyncMachine,
+    AsyncState,
+    Done,
+    Expect,
+    Finished,
+    Machine,
+    Paused,
+    State,
+    UnknownState,
+)
+
+
+class Login(State):
+    name = "login"
+    transitions = {"hub": "submit"}
+
+    def detect(self, world: list[str]) -> bool:
+        return world[0] == "login"
+
+    def act(self, world: list[str], ctx: Any) -> Expect:
+        return Expect("hub")
+
+
+class Hub(State):
+    name = "hub"
+    final = True
+
+    def detect(self, world: list[str]) -> dict[str, bool]:
+        return {"hub shown": world[0] == "hub"}
+
+
+def sequence_sleep(world: list[str], values: list[str]):
+    remaining = list(values)
+
+    def sleep(_seconds: float) -> None:
+        if remaining:
+            world[0] = remaining.pop(0)
+
+    return sleep
+
+
+def test_within_grace_warns_once_and_resumes(caplog) -> None:
+    world = ["login"]
+    machine = Machine("demo", states=[Login(), Hub()])
+    with caplog.at_level(logging.WARNING, logger="expect_observe"):
+        result = machine.run(
+            world,
+            None,
+            poll=0,
+            sleep=sequence_sleep(world, ["loading", "loading", "hub"]),
+        )
+    assert isinstance(result, Finished)
+    assert result.state == "hub"
+    assert len(result.unknown_episodes) == 1
+    episode = result.unknown_episodes[0]
+    assert episode.previous == "login"
+    assert episode.expected == "hub"
+    assert episode.cycles == 2
+    assert episode.grace_cycles == 3
+    assert episode.evidence == {
+        "login": {"login": False},
+        "hub": {"hub shown": False},
+    }
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "No state matched" in message
+    assert "transient moment" in message
+    assert "Model the transient state" in message
+    assert "raise unknown_grace_cycles" in message
+    assert message.rstrip().endswith(
+        "Evidence: {'login': {'login': False}, 'hub': {'hub shown': False}}"
+    )
+
+
+def test_callback_once_per_episode_and_candidate_resets() -> None:
+    world = ["login"]
+    seen: list[UnknownState] = []
+    machine = Machine("demo", states=[Login(), Hub()])
+    result = machine.run(
+        world,
+        None,
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "login", "loading", "loading", "hub"]),
+        on_unknown=seen.append,
+    )
+    assert [u.cycles for u in seen] == [1, 1]
+    assert isinstance(result, Finished)
+    assert [e.cycles for e in result.unknown_episodes] == [1, 2]
+
+
+def test_beyond_grace_raises_unknown_with_evidence() -> None:
+    world = ["login"]
+    seen: list[UnknownState] = []
+    machine = Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=2)
+    with pytest.raises(Anomaly) as excinfo:
+        machine.run(
+            world,
+            None,
+            poll=0,
+            sleep=sequence_sleep(world, ["loading"] * 5),
+            on_unknown=seen.append,
+        )
+    assert excinfo.value.kind == "unknown"
+    assert "unknown cycle 3 of 2 grace cycles" in excinfo.value.detail
+    assert "Evidence:" in excinfo.value.detail
+    assert len(seen) == 1
+
+
+def test_zero_grace_raises_on_first_unknown() -> None:
+    world = ["nowhere"]
+    machine = Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=0)
+    with pytest.raises(Anomaly) as excinfo:
+        machine.run(world, None, poll=0, sleep=lambda _: None)
+    assert excinfo.value.kind == "unknown"
+    assert "unknown cycle 1 of 0 grace cycles" in excinfo.value.detail
+
+
+def test_negative_grace_refused() -> None:
+    with pytest.raises(ValueError, match="unknown_grace_cycles"):
+        Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=-1)
+
+
+def test_paused_carries_episode_summary() -> None:
+    class Gate(State):
+        name = "gate"
+        handoff = True
+        need = "one-time code"
+        transitions = {"hub": ""}
+
+        def detect(self, world: list[str]) -> bool:
+            return world[0] == "gate"
+
+        def act(self, world: list[str], ctx: Any) -> Done:
+            return Done()
+
+    world = ["login"]
+    login = Login()
+    login.transitions = {"gate": "submit"}
+    machine = Machine("demo", states=[login, Gate(), Hub()])
+    result = machine.run(
+        world,
+        None,
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "gate"]),
+        on_unknown=lambda unknown: None,
+    )
+    assert isinstance(result, Paused)
+    assert [e.cycles for e in result.unknown_episodes] == [1]
+
+
+def test_episode_in_store_draws_dashed_unknown_node(tmp_path) -> None:
+    store = tmp_path / "observed.json"
+    world = ["login"]
+    machine = Machine("demo", states=[Login(), Hub()], store=store)
+    machine.run(
+        world,
+        None,
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "hub"]),
+        on_unknown=lambda unknown: None,
+    )
+    assert "unknown_observed" in machine.to_mermaid()
+    assert "-.->" in machine.to_mermaid()
+    assert 'label="unknown (observed)"' in machine.to_dot()
+    assert "Unknown (observed)" in machine.to_svg()
+    assert "stroke-dasharray" in machine.to_svg()
+    recreated = Machine("demo", states=[Login(), Hub()], store=store)
+    assert "unknown_observed" in recreated.to_mermaid()
+
+
+class AsyncLogin(AsyncState):
+    name = "login"
+    transitions = {"hub": "submit"}
+
+    async def detect(self, world: list[str]) -> bool:
+        return world[0] == "login"
+
+    async def act(self, world: list[str], ctx: Any) -> Expect:
+        return Expect("hub")
+
+
+class AsyncHub(AsyncState):
+    name = "hub"
+    final = True
+
+    async def detect(self, world: list[str]) -> dict[str, bool]:
+        return {"hub shown": world[0] == "hub"}
+
+
+def async_sequence_sleep(world: list[str], values: list[str]):
+    remaining = list(values)
+
+    async def sleep(_seconds: float) -> None:
+        if remaining:
+            world[0] = remaining.pop(0)
+
+    return sleep
+
+
+def test_async_within_grace_callback_once_and_summary() -> None:
+    world = ["login"]
+    seen: list[UnknownState] = []
+
+    async def on_unknown(unknown: UnknownState) -> None:
+        seen.append(unknown)
+
+    machine = AsyncMachine("demo", states=[AsyncLogin(), AsyncHub()])
+    result = asyncio.run(
+        machine.run(
+            world,
+            None,
+            poll=0,
+            sleep=async_sequence_sleep(world, ["loading", "loading", "hub"]),
+            on_unknown=on_unknown,
+        )
+    )
+    assert isinstance(result, Finished)
+    assert result.state == "hub"
+    assert len(seen) == 1
+    assert seen[0].cycles == 1
+    assert [e.cycles for e in result.unknown_episodes] == [2]
+
+
+def test_async_beyond_grace_and_zero_raise() -> None:
+    world = ["login"]
+    machine = AsyncMachine(
+        "demo", states=[AsyncLogin(), AsyncHub()], unknown_grace_cycles=1
+    )
+    with pytest.raises(Anomaly) as excinfo:
+        asyncio.run(
+            machine.run(
+                world,
+                None,
+                poll=0,
+                sleep=async_sequence_sleep(world, ["loading"] * 4),
+                on_unknown=lambda unknown: asyncio.sleep(0),
+            )
+        )
+    assert excinfo.value.kind == "unknown"
+
+    zero = AsyncMachine(
+        "demo", states=[AsyncLogin(), AsyncHub()], unknown_grace_cycles=0
+    )
+    with pytest.raises(Anomaly) as excinfo:
+        asyncio.run(
+            zero.run(["nowhere"], None, poll=0, sleep=lambda _: asyncio.sleep(0))
+        )
+    assert excinfo.value.kind == "unknown"
+    assert "unknown cycle 1 of 0 grace cycles" in excinfo.value.detail
