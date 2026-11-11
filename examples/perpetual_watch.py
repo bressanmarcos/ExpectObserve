@@ -1,0 +1,87 @@
+"""Perpetual watch: a long-running machine with a resting state.
+
+The machine needs no final state. It rests in ``idle`` with ``Stay``,
+serves each job that appears, and stops cleanly when the context asks
+it to. Guards that bound a finite task are off explicitly, because
+resting is the legitimate behavior here. The whole watch is still a
+single run: one long ``run()`` bounded by the stop signal.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from expect_observe import Evidence, Expect, Machine, State, Stay
+
+
+def main() -> None:
+    """Serve the queued jobs, then stop from the resting state."""
+    machine = build_machine()
+    ctx: dict[str, Any] = {"jobs": ["first", "second"], "served": []}
+    stopped_in = machine.run(FakePage(), ctx, poll=0, max_cycles=None)
+    print(stopped_in.state)
+    print(ctx["served"])
+
+
+def build_machine() -> Machine:
+    """Build the watch machine: idle rests, serving works one job."""
+    return Machine(
+        "watch",
+        states=[Idle(), Serving()],
+        perpetual=True,
+        max_acts_per_state=None,
+    )
+
+
+class Idle(State):
+    """No job is on screen: the resting state."""
+
+    name = "idle"
+    label = "Idle"
+    checks = ("no job on screen",)
+    transitions = {"serving": "job arrived"}
+    timeout = None
+
+    def detect(self, page: FakePage) -> Evidence:
+        """Match while no job shows."""
+        return {"no job on screen": page.screen == "idle"}
+
+    def act(self, page: FakePage, ctx: dict[str, Any]) -> Expect | Stay:
+        """Take the next job, or ask to stop once the queue drains."""
+        if ctx["jobs"]:
+            page.screen = "serving"
+            return Expect("serving")
+        ctx["stop"] = True
+        return Stay()
+
+
+class Serving(State):
+    """A job is on screen and being worked."""
+
+    name = "serving"
+    label = "Serving"
+    checks = ("job on screen",)
+    transitions = {"idle": "job done"}
+    timeout = None
+
+    def detect(self, page: FakePage) -> Evidence:
+        """Match while a job shows."""
+        return {"job on screen": page.screen == "serving"}
+
+    def act(self, page: FakePage, ctx: dict[str, Any]) -> Expect:
+        """Serve one job and expect to rest again."""
+        ctx["served"].append(ctx["jobs"].pop(0))
+        page.screen = "idle"
+        return Expect("idle")
+
+
+class FakePage:
+    """Stand-in for a watched page, idle or showing one job."""
+
+    def __init__(self) -> None:
+        """Start idle, with no job on screen."""
+        self.screen = "idle"
+
+
+if __name__ == "__main__":
+    main()

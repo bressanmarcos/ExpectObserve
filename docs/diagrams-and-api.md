@@ -1,0 +1,116 @@
+# Diagrams and API
+
+## Diagrams from the code
+
+Declared transitions draw the diagram. Observed dynamic transitions
+and unknown episodes from the store draw dashed.
+
+```python
+from expect_observe import Machine, State
+
+
+class Form(State):
+    name = "form"
+    label = "Signup form"
+    checks = ("email field",)
+    transitions = {"success": "submitted"}
+
+    def detect(self, world):
+        return True
+
+
+class Success(State):
+    name = "success"
+    final = True
+
+    def detect(self, world):
+        return False
+
+
+machine = Machine("signup", states=[Form(), Success()])
+print(machine.to_mermaid())
+print(machine.to_dot())
+print(machine.to_svg().startswith("<svg"))
+```
+
+- `to_mermaid()`: renders on GitHub, paste it in a README or issue.
+- `to_dot()`: Graphviz.
+- `to_svg()`: deterministic SVG, no external dependency.
+
+`label` names the node, `checks` lists what `detect()` tests, and
+each `transitions` value labels its edge.
+
+## State attributes
+
+| Attribute | Default | Meaning |
+| --- | --- | --- |
+| `name` | `""`, rejected | Unique state name, explicit. |
+| `label` | `""` | Diagram label. Empty shows the name. |
+| `checks` | `()` | Labels of the conditions `detect()` tests. |
+| `transitions` | `{}` | Target name to diagram label. |
+| `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
+| `final` | `False` | Reaching the state ends the job. |
+| `handoff` | `False` | `Done()` here pauses instead of ending. |
+| `need` | `""`, required if `handoff` | What the caller must supply. |
+
+## Machine
+
+| Signature | Purpose |
+| --- | --- |
+| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3)` | Build and validate. |
+| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None)` | Run one job. Returns `Finished` or `Paused`. |
+| `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
+| `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
+| `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
+| `machine.edges()` | Declared edges, and dynamic observed edges. |
+| `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
+| `AsyncMachine(...)`, `await machine.run(...)`, `await machine.resume(...)` | The async twin, built from `AsyncState` instances. |
+
+Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
+`perpetual`, `unknown_grace_cycles`, `states`, `observed`,
+`evidence`. `Mode` is `"lenient"` or `"strict"`.
+
+## Results and failures
+
+- `Finished(state, unknown_episodes)`: the job ended.
+- `Paused(state, need, unknown_episodes)`: handoff pause.
+- `UnknownState`: one transient unknown episode, declared through
+  `on_unknown`.
+- `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
+  `timeout`, `act_budget`, `max_cycles`, plus `detail`.
+- `MachineAlreadyRan`: second `run()` on one machine.
+- `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
+  see [Evidence and context](evidence-and-context.md).
+
+## Limits, honestly
+
+- Detectors are yours to maintain. When the page changes, evidence
+  stops matching and the machine says so. It does not heal itself.
+- Observation is deterministic. No probability, belief state, or
+  perception layer. A probabilistic estimator can feed a detector
+  with a threshold as named evidence.
+- One machine, one job. Recreate through the builder. The store
+  carries what earlier jobs learned.
+- Handoff declares pause and need. Channel, wait, and approval
+  policy belong to the caller.
+- Unknown grace tolerates an unmodeled instant and delays real
+  failure detection by the same window. Choose the number on purpose.
+- Sync and async states never mix. Pick the loop your world has.
+
+## Inspirations
+
+- Moore and Mealy machines: a detector reading only the world, or
+  the world with the run context.
+- Harel's statecharts: declared transitions and guards.
+- XState's model-based testing: expected state and observed state
+  as different things, here compared at runtime instead of only in
+  tests.
+- CoMA, runtime conformance monitoring by Arcaini, Gargantini, and
+  Riccobene: a monitor comparing the observed state of a running
+  system with the expected state from a formal specification.
+- Observability and state estimation for partially observed
+  automata: when the current state can be uniquely determined from
+  inputs and outputs, and what it means when it cannot.
+- Mermaid and DOT: the diagram formats generated from the machine
+  definition.

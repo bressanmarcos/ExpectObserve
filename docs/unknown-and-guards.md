@@ -1,0 +1,142 @@
+# When nothing matches
+
+Between one screen disappearing and the next appearing, no state
+matches. On a fast dev network you may never see that instant. On a
+slow production network you will.
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class PageA(State):
+    name = "page_a"
+    transitions = {"page_b": "navigated"}
+
+    def detect(self, page):
+        return page["screen"] == "a"
+
+    def act(self, page, ctx):
+        page["screen"] = "between"
+        return Expect("page_b")
+
+
+class PageB(State):
+    name = "page_b"
+    final = True
+
+    def detect(self, page):
+        if page["screen"] == "between":
+            page["screen"] = "b"
+            return False
+        return page["screen"] == "b"
+
+
+episodes = []
+machine = Machine("nav", states=[PageA(), PageB()])
+result = machine.run({"screen": "a"}, ctx={}, poll=0, on_unknown=episodes.append)
+print(result.state, len(episodes), len(result.unknown_episodes))
+```
+
+- Up to `unknown_grace_cycles` cycles with no match are ridden
+  through. Default 3, zero disables.
+- Each episode is declared once. `on_unknown` receives an
+  `UnknownState`: previous state, expected state, cycles, evidence,
+  and an explanatory message. Without a callback, the same message
+  warns on the `expect_observe` logger. Silence is never the default.
+- Past grace, the `unknown` anomaly raises with the evidence.
+- Episodes are summarized in `Finished.unknown_episodes` and
+  `Paused.unknown_episodes`.
+
+`on_unknown` is also the moment to capture the world: screenshot and
+HTML for a page, a register dump for hardware. Capture fast, the
+callback runs inside the grace window.
+
+Model the loading moment when you can. Grace is tolerance for the
+moment you did not model, and it delays real failure detection by
+the same window. Choose the number on purpose.
+
+## Anomalies
+
+Divergence is named, never guessed:
+
+| Kind | Meaning |
+| --- | --- |
+| `unknown` | No state matched past the grace cycles. |
+| `ambiguous` | Several states matched and no tie-break closed it. |
+| `undeclared` | Strict mode, an `Expect` toward an undeclared target. |
+| `timeout` | A state stayed past its `timeout`. |
+| `act_budget` | Too many `act()` calls in one continuous stay. |
+| `max_cycles` | The run exceeded its cycle budget. |
+
+`Anomaly` carries `kind` and `detail`, evidence included.
+
+## Guards
+
+Every guard is explicit, and each turns off by name:
+
+- `timeout` per state, default 120 seconds, `None` off.
+- `max_acts_per_state`, default 20, `None` off.
+- `max_cycles` on `run()`, default 1000, `None` off.
+- `unknown_grace_cycles`, default 3, zero off.
+
+## Declared and dynamic transitions
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class Form(State):
+    name = "form"
+    transitions = {"success": "submitted"}
+
+    def detect(self, page):
+        return page["screen"] == "form"
+
+    def act(self, page, ctx):
+        page["screen"] = "validation_error"
+        return Expect("success")
+
+
+class ValidationError(State):
+    name = "validation_error"
+    transitions = {"success": "corrected"}
+
+    def detect(self, page):
+        return page["screen"] == "validation_error"
+
+    def act(self, page, ctx):
+        page["screen"] = "success"
+        return Expect("success")
+
+
+class Success(State):
+    name = "success"
+    final = True
+
+    def detect(self, page):
+        return page["screen"] == "success"
+
+
+machine = Machine("signup", states=[Form(), ValidationError(), Success()])
+print(machine.run({"screen": "form"}, ctx={}, poll=0).state)
+print(machine.edges())
+```
+
+The form expected `success`. Reality said `validation_error`. The
+machine followed reality, recorded the undeclared transition as
+dynamic, and finished. That is lenient mode, the default: the model
+learns from reality, and you promote the branch to declared later.
+
+- `mode="strict"`: an undeclared `Expect` raises `undeclared`.
+- Lenient forgives a transition between known states. It does not
+  invent a state nobody modeled. Grace and a loading state are for
+  that.
+
+## The store
+
+`store="transitions.json"` persists observed transitions and unknown
+episodes between recreated machines. Diagrams draw what runs
+actually observed, dynamic edges dashed. See
+[Diagrams and API](diagrams-and-api.md).
+
+Next: [Perpetual and async](perpetual-and-async.md).
