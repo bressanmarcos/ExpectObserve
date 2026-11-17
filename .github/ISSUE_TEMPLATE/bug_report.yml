@@ -1,0 +1,24 @@
+name: Bug report
+description: Report behavior that diverges from the documentation
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the observed state, the expected state, and any anomaly raised.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: A small runnable machine with a fake world is ideal. Placeholders only, no real credentials or identifiers.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: expect-observe 0.1.0, Python 3.12

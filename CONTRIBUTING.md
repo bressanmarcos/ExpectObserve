@@ -1,0 +1,159 @@
+# Contributing
+
+Thanks for helping improve ExpectObserve. This guide covers setup, the
+conventions the codebase follows, and examples of the two most common
+changes: adding a state pattern to the tests and extending the
+framework itself.
+
+## Setup
+
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/bressanmarcos/ExpectObserve.git ExpectObserve
+cd ExpectObserve
+uv sync
+uv run pytest
+```
+
+`uv sync` creates the virtual environment and installs the dev group:
+pytest, ruff, and ty. The framework itself has no runtime
+dependencies, and it should stay that way.
+
+## Checks
+
+All four must pass before a change is ready:
+
+```bash
+uv run ruff check .         # lint
+uv run ruff format --check . # formatting, run without --check to fix
+uv run ty check             # type check
+uv run pytest               # tests
+```
+
+CI runs the same commands on Python 3.11, 3.12, and 3.13 for every push and
+pull request.
+
+## Conventions
+
+- **Commits:** Conventional Commits, small and coherent, for example
+  `feat: annotate dynamic edges with last seen date` or
+  `fix: keep evidence when a detector raises`. Breaking changes use
+  the `!` marker, for example `refactor!: rename Machine.run poll`.
+- **Order:** stepdown rule in every file. Public API and main flow at
+  the top, helpers below in call order. In classes, public methods
+  come before private ones.
+- **Docstrings and typing:** Google style docstrings on public
+  modules, classes, and methods, and typed public APIs.
+- **Language:** code, docs, and commit messages in English.
+- **Fixtures:** placeholders only. No real credentials, profiles,
+  screenshots, or personal identifiers, in code or in tests.
+
+## Example: a test with a fake page
+
+Tests never open a browser. A fake world carries just the surface the
+detectors read: the framework calls no method on it, and pausing is
+the injectable `sleep` callback of `run()`, `time.sleep` by default.
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class FakePage:
+    def __init__(self, screen: str) -> None:
+        self.screen = screen
+
+
+class Loading(State):
+    name = "loading"
+    transitions = {"ready": ""}
+
+    def detect(self, page):
+        return page.screen == "loading"
+
+    def act(self, page, ctx):
+        page.screen = "ready"
+        return Expect("ready")
+
+
+class Ready(State):
+    name = "ready"
+    final = True
+
+    def detect(self, page):
+        return page.screen == "ready"
+
+
+def build_machine() -> Machine:
+    return Machine("demo", states=[Loading(), Ready()])
+
+
+def test_loading_reaches_ready() -> None:
+    machine = build_machine()
+    assert machine.run(FakePage("loading"), ctx=None, poll=0) == "ready"
+    assert ("loading", "ready") in machine.observed
+```
+
+State classes sit at module level and a thin builder assembles the
+machine, in tests as in user code. A machine carries one job, so
+a test that needs another job calls the builder again. A handoff
+pause is the one continuation: ``resume()`` picks the same job up
+on the same instances. New behavior needs
+a test in this style: arrange the fake page, run the machine or
+call `observe()` directly (`infer()` is its alias), and assert the
+observed state, the recorded transitions, or the `Anomaly` kind.
+
+## Example: named evidence in a detector
+
+When a state needs several conditions, return a mapping of check
+label to boolean and declare the same labels in `checks`. The state
+matches only when every check is true, and the labels show up in
+diagrams:
+
+```python
+class Ready(State):
+    name = "ready"
+    label = "Ready"
+    checks = ("spinner hidden", "content visible")
+    final = True
+
+    def detect(self, page) -> dict[str, bool]:
+        return {
+            "spinner hidden": not page.spinner_visible(),
+            "content visible": page.content_visible(),
+        }
+```
+
+## Example: extending the framework
+
+Public methods go on `Machine` above the private helpers, with a
+Google docstring and full annotations. A renderer, for instance,
+follows the shape of `to_mermaid()`:
+
+```python
+def to_outline(self) -> str:
+    """Render the machine as an indented text outline.
+
+    Returns:
+        One line per state, with declared targets indented below it.
+    """
+    lines = [self.name]
+    for s in self.states.values():
+        lines.append(f"  {s.label or s.name}")
+        for target in s.transitions:
+            lines.append(f"    -> {target}")
+    return "\n".join(lines)
+```
+
+Keep the core guarantee intact in any extension: the observed state
+comes from evidence, the expected state is intent only, transitions
+are confirmed by detection, and anything
+that cannot close deterministically raises `Anomaly` rather than
+guessing.
+
+## Pull requests
+
+Keep each pull request to one coherent change, describe the behavior
+before and after, and link the issue it addresses when there is one.
+If the change alters the public API, say so explicitly in the
+description and mark the commit with `!`.
