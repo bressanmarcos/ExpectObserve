@@ -172,10 +172,10 @@ What to notice:
 ## Install
 
 ```bash
-pip install git+https://github.com/bressanmarcos/ExpectObserve.git
+pip install expect-observe
 ```
 
-Or with uv: `uv add git+https://github.com/bressanmarcos/ExpectObserve.git`
+Or with uv: `uv add expect-observe`
 
 Distribution: `expect-observe`. Import package: `expect_observe`.
 
