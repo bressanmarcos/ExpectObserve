@@ -1,36 +1,70 @@
-"""Minimal ExpectObserve machine: loading, then ready."""
+"""Log in through a browser page, following the observed screen.
+
+The page is a dict so the example runs anywhere. In a real job the
+dict reads become Playwright locators or Selenium find_element calls,
+and the dict writes become fill, send_keys, and click. The machine
+does not change.
+"""
 
 from typing import Any
 
-from expect_observe import Expect, Machine, State
+from expect_observe import Evidence, Expect, Machine, State
 
 
-class Loading(State):
-    """The spinner is up."""
+class LoginForm(State):
+    """The login form is up, with no error banner."""
 
-    name = "loading"
-    transitions = {"ready": "spinner gone"}
+    name = "login_form"
+    label = "Login form"
+    checks = ("email field", "password field", "no error banner")
+    transitions = {"inbox": "signed in", "login_error": "rejected"}
 
-    def detect(self, page: dict[str, str]) -> bool:
-        """Match while the page is loading."""
-        return page["screen"] == "loading"
+    def detect(self, page: dict[str, Any]) -> Evidence:
+        """Match on named evidence, not on a URL guess."""
+        return {
+            "email field": page["screen"] == "login",
+            "password field": page["screen"] == "login",
+            "no error banner": not page["error"],
+        }
 
-    def act(self, page: dict[str, str], ctx: dict[str, Any]) -> Expect:
-        """Finish the load and expect ready."""
-        page["screen"] = "ready"
-        return Expect("ready")
+    def act(self, page: dict[str, Any], ctx: dict[str, Any]) -> Expect:
+        """Fill, click, and expect the inbox. Expecting is not knowing."""
+        # Playwright: page.fill("#email", ctx["email"]); page.click("#sign-in")
+        # Selenium: driver.find_element(...).send_keys(...); submit.click()
+        page["screen"] = "inbox"
+        return Expect("inbox")
 
 
-class Ready(State):
-    """The content is there."""
+class LoginError(State):
+    """The site rejected the credentials."""
 
-    name = "ready"
+    name = "login_error"
+    label = "Login error"
+    transitions = {"login_form": "retry"}
+
+    def detect(self, page: dict[str, Any]) -> bool:
+        """Match while the error banner is up."""
+        return page["error"]
+
+    def act(self, page: dict[str, Any], ctx: dict[str, Any]) -> Expect:
+        """Clear the banner and go back to the form."""
+        page["error"] = False
+        page["screen"] = "login"
+        return Expect("login_form")
+
+
+class Inbox(State):
+    """Signed in. The job is done."""
+
+    name = "inbox"
     final = True
 
-    def detect(self, page: dict[str, str]) -> bool:
-        """Match once the page is ready."""
-        return page["screen"] == "ready"
+    def detect(self, page: dict[str, Any]) -> bool:
+        """Match once the inbox is the observed screen."""
+        return page["screen"] == "inbox"
 
 
-machine = Machine("demo", states=[Loading(), Ready()])
-print(machine.run({"screen": "loading"}, ctx={}, poll=0).state)
+machine = Machine("login", states=[LoginForm(), LoginError(), Inbox()])
+print(machine.to_mermaid())
+page = {"screen": "login", "error": False}
+print(machine.run(page, ctx={}, poll=0).state)

@@ -15,7 +15,7 @@ DOCS = sorted((ROOT / "docs").glob("*.md"))
 EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
 
 EXPECTED_OUTPUT = {
-    "quickstart.py": "ready",
+    "quickstart.py": "inbox",
     "login_with_code.py": "inbox",
     "confirmed_send.py": "sent_and_confirmed",
     "form_submission.py": "success",
@@ -44,6 +44,23 @@ def test_readme_quickstart_matches_example() -> None:
     blocks = python_blocks(README.read_text(encoding="utf-8"))
     example = (ROOT / "examples" / "quickstart.py").read_text(encoding="utf-8")
     assert blocks[0].strip() == example.strip()
+
+
+def test_readme_diagram_matches_example_output() -> None:
+    markdown = README.read_text(encoding="utf-8")
+    diagram = re.search(r"```mermaid\n(.*?)```", markdown, flags=re.DOTALL)
+    assert diagram is not None
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "examples" / "quickstart.py")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    printed_diagram, _, final_state = result.stdout.strip().rpartition("\n")
+    assert diagram.group(1).strip() == printed_diagram.strip()
+    assert final_state.strip() == "inbox"
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda path: path.name)
