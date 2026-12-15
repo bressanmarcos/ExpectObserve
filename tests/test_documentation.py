@@ -46,10 +46,19 @@ def test_readme_quickstart_matches_example() -> None:
     assert blocks[0].strip() == example.strip()
 
 
-def test_readme_diagram_matches_example_output() -> None:
-    markdown = README.read_text(encoding="utf-8")
-    diagram = re.search(r"```mermaid\n(.*?)```", markdown, flags=re.DOTALL)
-    assert diagram is not None
+def test_readme_print_comments_match_example_output() -> None:
+    example = (ROOT / "examples" / "quickstart.py").read_text(encoding="utf-8")
+    commented_output = []
+    lines = example.splitlines()
+    for index, line in enumerate(lines):
+        if not line.lstrip().startswith("print("):
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        for following in lines[index + 1 :]:
+            prefix = f"{indent}# "
+            if not following.startswith(prefix):
+                break
+            commented_output.append(following[len(prefix) :])
     result = subprocess.run(
         [sys.executable, str(ROOT / "examples" / "quickstart.py")],
         capture_output=True,
@@ -58,9 +67,8 @@ def test_readme_diagram_matches_example_output() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    printed_diagram, _, final_state = result.stdout.strip().rpartition("\n")
-    assert diagram.group(1).strip() == printed_diagram.strip()
-    assert final_state.strip() == "inbox"
+    assert commented_output == result.stdout.strip().splitlines()
+    assert commented_output[-1] == "inbox"
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda path: path.name)

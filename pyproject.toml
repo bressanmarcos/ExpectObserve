@@ -29,6 +29,7 @@ Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
 
 [dependency-groups]
 dev = [
+    "playwright>=1.66.0",
     "pytest>=8",
     "ruff>=0.6",
     "ty>=0.0.1a1",
