@@ -40,6 +40,10 @@ class _MachineBase:
         unknown_grace_cycles: Cycles with no matching state ridden
             through as a transient unknown before the ``unknown``
             anomaly. Zero raises on the first unknown cycle.
+        reobserve_before_act: Whether each state's ``detect()`` runs
+            again right before its ``act()``, aborting the action
+            when the state no longer matches. On by default; a state
+            overrides it with its own ``reobserve_before_act``.
         observed: Recorded transitions keyed by ``(source, target)``.
         evidence: Named ``detect()`` evidence from the last observation,
             keyed by state name.
@@ -56,6 +60,7 @@ class _MachineBase:
         max_acts_per_state: int | None = 20,
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
+        reobserve_before_act: bool = True,
     ) -> None:
         """Create the machine over a fresh decision core."""
         self._core = _Core(
@@ -68,6 +73,7 @@ class _MachineBase:
             max_acts_per_state=max_acts_per_state,
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
+            reobserve_before_act=reobserve_before_act,
         )
 
     @property
@@ -94,6 +100,11 @@ class _MachineBase:
     def unknown_grace_cycles(self) -> int:
         """Grace cycles for a transient unknown state."""
         return self._core.unknown_grace_cycles
+
+    @property
+    def reobserve_before_act(self) -> bool:
+        """Whether states reobserve right before acting, by default."""
+        return self._core.reobserve_before_act
 
     @property
     def perpetual(self) -> bool:
@@ -214,6 +225,7 @@ class Machine(_MachineBase):
         max_acts_per_state: int | None = 20,
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
+        reobserve_before_act: bool = True,
     ) -> None:
         """Create a machine from synchronous state instances.
 
@@ -235,6 +247,19 @@ class Machine(_MachineBase):
             unknown_grace_cycles: Cycles with no matching state
                 ridden through as a transient unknown before the
                 ``unknown`` anomaly. Zero disables grace.
+            reobserve_before_act: Run the current state's
+                ``detect()`` again right before its ``act()``, so a
+                world that changed between observation and action,
+                a popup opening over the page for example, aborts
+                the action and the cycle restarts observing the new
+                reality, consuming no act budget. On by default.
+                Turn it off machine-wide here, or per state with the
+                state's own ``reobserve_before_act``, when a
+                detector is expensive, costs a network round trip,
+                has side effects, or the world changes so fast that
+                aborted actions loop. Detectors are meant to be
+                cheap and pure by design, since they already run
+                every cycle.
             perpetual: Run without needing a final state. The job
 
                 ends when the caller stops it, at a final state if one
@@ -263,6 +288,7 @@ class Machine(_MachineBase):
             max_acts_per_state=max_acts_per_state,
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
+            reobserve_before_act=reobserve_before_act,
         )
 
     def candidates(self, world: Any, ctx: Any = None) -> list[str]:
@@ -281,17 +307,31 @@ class Machine(_MachineBase):
         Returns:
             Matching state names, in the order states were given.
         """
-        collected: dict[str, Detection | None] = {}
-        for name, state in self.states.items():
-            try:
-                detect = cast("Callable[..., Any]", state.detect)
-                if _detect_arity(detect) >= 2:
-                    collected[name] = detect(world, ctx)
-                else:
-                    collected[name] = detect(world)
-            except Exception:  # a raising detector simply does not match
-                collected[name] = None
+        collected = {
+            name: self._detect_one(state, world, ctx)
+            for name, state in self.states.items()
+        }
         return self._core.candidates_from_evidence(collected)
+
+    def _detect_one(self, state: State, world: Any, ctx: Any) -> Detection | None:
+        """Run one detector; a raising detector simply does not match."""
+        try:
+            detect = cast("Callable[..., Any]", state.detect)
+            if _detect_arity(detect) >= 2:
+                return cast("Detection", detect(world, ctx))
+            return cast("Detection", detect(world))
+        except Exception:  # a raising detector simply does not match
+            return None
+
+    def _still_observed(self, current: str, world: Any, ctx: Any) -> bool:
+        """Reobserve ``current`` right before its ``act()``.
+
+        True means the state still matches and the action may run.
+        False means the world moved on: the action is aborted and
+        the cycle restarts from a fresh observation.
+        """
+        result = self._detect_one(self.states[current], world, ctx)
+        return self._core.record_detection(current, result)
 
     def infer(
         self,
@@ -376,8 +416,12 @@ class Machine(_MachineBase):
         the job continues through :meth:`resume`.
 
         Each cycle observes the current state, records the transition
-        from the previously observed state, and calls ``act(world,
-        ctx)``. An ``Expect`` result names the expected state: it
+        from the previously observed state, reobserves the current
+        state right before acting unless that is turned off, and
+        calls ``act(world, ctx)``. A reobservation that no longer
+        matches aborts the action without consuming act budget, and
+        the cycle restarts at once observing the new reality. An
+        ``Expect`` result names the expected state: it
         guides the next observation and, in strict mode, must target
         a declared transition. ``Stay`` is a stuttering step that
         waits for the next cycle. ``Done`` ends the job, except in a
@@ -595,6 +639,14 @@ class Machine(_MachineBase):
                 finished = core.pre_act(run, current, ctx, should_stop)
                 if finished is not None:
                     return finished
+                if core.reobserve_enabled(current) and not self._still_observed(
+                    current, world, ctx
+                ):
+                    # The world changed between observation and
+                    # action: never act on a stale state, consume no
+                    # budget, and restart observing at once.
+                    continue
+                core.act_guard(run, current)
                 decision = core.act_decision(
                     run, current, self.states[current].act(world, ctx)
                 )

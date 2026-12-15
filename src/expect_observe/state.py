@@ -40,6 +40,12 @@ class _StateDefinition:
             Required when ``handoff`` is true and carried by
             :class:`Paused`. The machine declares the need only: the
             channel and the wait belong to the caller.
+        reobserve_before_act: Whether ``detect()`` runs again right
+            before ``act()`` in this state, aborting the action when
+            the state no longer matches. ``None`` inherits the
+            machine setting, which defaults to on. ``False`` turns
+            it off for this state only, ``True`` turns it back on
+            when the machine turned it off.
 
     The attributes are class-level definition. A parametrized state
     whose name or transitions vary per use may assign them on the
@@ -55,6 +61,7 @@ class _StateDefinition:
     final: bool = False
     handoff: bool = False
     need: str = ""
+    reobserve_before_act: bool | None = None
 
 
 class State(_StateDefinition):
@@ -78,6 +85,14 @@ class State(_StateDefinition):
 
         The parameters are positional, so a subclass may name the
         world after what it is, ``page`` or ``robot`` for example.
+
+        Keep it cheap and pure: it runs every cycle, and by default
+        it runs again right before ``act()`` so a world that changed
+        between observation and action aborts the action instead of
+        acting on a stale state. A detector with side effects, or
+        one that costs a network round trip, breaks that contract;
+        turn the reobservation off for such a state with
+        ``reobserve_before_act = False``.
 
         A detector that also needs the run context is a Mealy
         detector: write ``detect(self, world, ctx=None)`` and the

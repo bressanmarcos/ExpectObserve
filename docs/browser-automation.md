@@ -111,6 +111,75 @@ The baseline in `ctx` is what makes the confirmation about this
 send, not about any older message. Full example:
 [confirmed_send.py](../examples/confirmed_send.py).
 
+## Reobserve before you act
+
+A popup can open between observing a screen and acting on it. By
+default the machine runs the current state's `detect()` again right
+before its `act()`. When the state no longer matches, the action is
+aborted, no act budget is consumed, and the cycle restarts at once
+observing the new reality, popup included, as its own state if you
+model one.
+
+That is why `detect()` must be cheap and pure by design: it already
+runs every cycle, and now it runs twice in the cycle that acts. No
+side effects, no network round trip, just evidence read from the
+world. Turn reobservation off only when a detector breaks that
+contract, costs real network time, or the world changes so fast
+that aborted actions loop:
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class ExpensiveCheck(State):
+    name = "expensive"
+    transitions = {"done": ""}
+    # This detector costs a network round trip: do not run it twice.
+    reobserve_before_act = False
+
+    def detect(self, page):
+        return page["screen"] == "expensive"
+
+    def act(self, page, ctx):
+        page["screen"] = "done"
+        return Expect("done")
+
+
+class Done(State):
+    name = "done"
+    final = True
+
+    def detect(self, page):
+        return page["screen"] == "done"
+
+
+machine = Machine("demo", states=[ExpensiveCheck(), Done()])
+print(machine.run({"screen": "expensive"}, ctx={}, poll=0).state)
+```
+
+The same flag on the machine, `Machine(..., reobserve_before_act=False)`,
+turns it off everywhere. A state setting wins over the machine: a
+state with `reobserve_before_act = True` reobserves even when the
+machine turned it off, and `None`, the default, inherits.
+
+## Click the element, not the coordinates
+
+Reobservation shrinks the race. Programmatic clicks remove most of
+what is left:
+
+- Playwright: `page.locator("#submit").click()` resolves the
+  element, waits for it to be actionable, and clicks that element.
+- Selenium: `driver.find_element(By.ID, "submit").click()` clicks
+  the element you found.
+- Avoid mouse clicks by coordinate, `page.mouse.click(x, y)` and
+  Selenium action chains aimed at offsets. Coordinates are a guess
+  about layout at click time: a popup, banner, or late-loading
+  element can land under that point between detecting and
+  clicking, and the click goes to whatever is on top. An element
+  click goes to the element you named, or fails loudly when
+  something covers it, and a loud failure is evidence the next
+  observation can use.
+
 ## Branches you did not expect
 
 A submit can land on a validation error. Declare both outcomes, and

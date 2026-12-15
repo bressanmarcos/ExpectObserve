@@ -52,12 +52,13 @@ each `transitions` value labels its edge.
 | `final` | `False` | Reaching the state ends the job. |
 | `handoff` | `False` | `Done()` here pauses instead of ending. |
 | `need` | `""`, required if `handoff` | What the caller must supply. |
+| `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
 
 ## Machine
 
 | Signature | Purpose |
 | --- | --- |
-| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3)` | Build and validate. |
+| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True)` | Build and validate. |
 | `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None)` | Run one job. Returns `Finished` or `Paused`. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
@@ -67,8 +68,9 @@ each `transitions` value labels its edge.
 | `AsyncMachine(...)`, `await machine.run(...)`, `await machine.resume(...)` | The async twin, built from `AsyncState` instances. |
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
-`perpetual`, `unknown_grace_cycles`, `states`, `observed`,
-`evidence`. `Mode` is `"lenient"` or `"strict"`.
+`perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
+`states`, `observed`, `evidence`. `Mode` is `"lenient"` or
+`"strict"`.
 
 ## Results and failures
 

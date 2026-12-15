@@ -60,6 +60,12 @@ def validate_states(
                 f"state {state.name!r}: transitions must be a mapping "
                 "of target state name to diagram label"
             )
+        reobserve = state.reobserve_before_act
+        if reobserve is not None and not isinstance(reobserve, bool):
+            raise ValueError(
+                f"state {state.name!r}: reobserve_before_act must be "
+                "True, False, or None to inherit the machine setting"
+            )
         if isinstance(state.checks, str):
             raise ValueError(
                 f"state {state.name!r}: checks must be a tuple of check labels"
@@ -100,6 +106,7 @@ def validate_machine_args(
     mode: str,
     max_acts_per_state: int | None,
     unknown_grace_cycles: int,
+    reobserve_before_act: bool = True,
 ) -> None:
     """Reject machine arguments that cannot describe a bounded job."""
     if not isinstance(name, str) or not name:
@@ -108,6 +115,8 @@ def validate_machine_args(
         raise ValueError(f"mode must be 'lenient' or 'strict', got {mode!r}")
     if max_acts_per_state is not None and max_acts_per_state < 1:
         raise ValueError("max_acts_per_state must be positive or None")
+    if not isinstance(reobserve_before_act, bool):
+        raise ValueError("reobserve_before_act must be True or False")
     if (
         isinstance(unknown_grace_cycles, bool)
         or not isinstance(unknown_grace_cycles, int)

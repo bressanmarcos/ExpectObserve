@@ -42,6 +42,7 @@ class AsyncMachine(_MachineBase):
         max_acts_per_state: int | None = 20,
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
+        reobserve_before_act: bool = True,
     ) -> None:
         """Create a machine from asynchronous state instances.
 
@@ -60,6 +61,9 @@ class AsyncMachine(_MachineBase):
                 :class:`Machine`.
             unknown_grace_cycles: Transient unknown grace, as in
                 :class:`Machine`.
+            reobserve_before_act: Reobserve right before acting, as
+                in :class:`Machine`, on by default and overridable
+                per state.
 
         Raises:
             ValueError: If the definition cannot run as declared, as
@@ -75,6 +79,7 @@ class AsyncMachine(_MachineBase):
             max_acts_per_state=max_acts_per_state,
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
+            reobserve_before_act=reobserve_before_act,
         )
 
     async def candidates(self, world: Any, ctx: Any = None) -> list[str]:
@@ -96,15 +101,25 @@ class AsyncMachine(_MachineBase):
         """
         collected: dict[str, Detection | None] = {}
         for name, state in self.states.items():
-            try:
-                detect = cast("Callable[..., Any]", state.detect)
-                if _detect_arity(detect) >= 2:
-                    collected[name] = await detect(world, ctx)
-                else:
-                    collected[name] = await detect(world)
-            except Exception:  # a raising detector simply does not match
-                collected[name] = None
+            collected[name] = await self._detect_one(state, world, ctx)
         return self._core.candidates_from_evidence(collected)
+
+    async def _detect_one(
+        self, state: AsyncState, world: Any, ctx: Any
+    ) -> Detection | None:
+        """Run one detector; a raising detector simply does not match."""
+        try:
+            detect = cast("Callable[..., Any]", state.detect)
+            if _detect_arity(detect) >= 2:
+                return cast("Detection", await detect(world, ctx))
+            return cast("Detection", await detect(world))
+        except Exception:  # a raising detector simply does not match
+            return None
+
+    async def _still_observed(self, current: str, world: Any, ctx: Any) -> bool:
+        """Reobserve ``current`` right before its ``act()``, as sync."""
+        result = await self._detect_one(self.states[current], world, ctx)
+        return self._core.record_detection(current, result)
 
     async def infer(
         self,
@@ -344,6 +359,14 @@ class AsyncMachine(_MachineBase):
                 finished = core.pre_act(run, current, ctx, should_stop)
                 if finished is not None:
                     return finished
+                if core.reobserve_enabled(current) and not await self._still_observed(
+                    current, world, ctx
+                ):
+                    # The world changed between observation and
+                    # action: never act on a stale state, consume no
+                    # budget, and restart observing at once.
+                    continue
+                core.act_guard(run, current)
                 decision = core.act_decision(
                     run, current, await self.states[current].act(world, ctx)
                 )

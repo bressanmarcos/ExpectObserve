@@ -75,15 +75,19 @@ class _Core:
         max_acts_per_state: int | None = 20,
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
+        reobserve_before_act: bool = True,
     ) -> None:
         """Create the core, validating the definition as machines do."""
-        validate_machine_args(name, mode, max_acts_per_state, unknown_grace_cycles)
+        validate_machine_args(
+            name, mode, max_acts_per_state, unknown_grace_cycles, reobserve_before_act
+        )
         self.name = name
         self.mode = mode
         self.store = store
         self.max_acts_per_state = max_acts_per_state
         self.perpetual = perpetual
         self.unknown_grace_cycles = unknown_grace_cycles
+        self.reobserve_before_act = reobserve_before_act
         self._state_type = state_type
         self._state_kind = state_kind
         self.states = validate_states(
@@ -147,18 +151,33 @@ class _Core:
         found = []
         self.evidence = {}
         for name in self.states:
-            result = collected.get(name)
-            if result is None:
-                continue
-            if isinstance(result, Mapping):
-                evidence: Evidence = dict(result)
-            else:
-                evidence = {name: bool(result)}
-            self.evidence[name] = evidence
-            ok = bool(evidence) and all(evidence.values())
-            if ok:
+            if self.record_detection(name, collected.get(name)):
                 found.append(name)
         return found
+
+    def record_detection(self, name: str, result: Detection | None) -> bool:
+        """Record one detector result as evidence; report the match.
+
+        A ``None`` result marks a detector that raised: it does not
+        match and leaves no evidence behind.
+        """
+        if result is None:
+            self.evidence.pop(name, None)
+            return False
+        evidence: Evidence = (
+            dict(result) if isinstance(result, Mapping) else {name: bool(result)}
+        )
+        self.evidence[name] = evidence
+        return bool(evidence) and all(evidence.values())
+
+    def reobserve_enabled(self, current: str) -> bool:
+        """Report whether ``current`` reobserves before acting.
+
+        The state's own setting wins; ``None`` inherits the
+        machine-wide flag, which defaults to on.
+        """
+        setting = self.states[current].reobserve_before_act
+        return self.reobserve_before_act if setting is None else setting
 
     def decide(self, cands: list[str], last: str | None, expected: str | None) -> str:
         """Decide the observed state from candidates and history.
@@ -279,11 +298,20 @@ class _Core:
         ctx: Any,
         should_stop: Callable[[], bool] | None,
     ) -> Finished | None:
-        """Decide stop, final, timeout, and budget before ``act()``."""
+        """Decide stop and final before reobservation and ``act()``.
+
+        Timeout and act budget wait in :meth:`act_guard`, after the
+        reobservation: an aborted action consumes no budget, and a
+        state the world already left does not time out.
+        """
         if stop_requested(ctx, should_stop):
             return self.finish(current, "the job was stopped")
         if self.states[current].final:
             return self.finish(current, f"the job ended at final state {current!r}")
+        return None
+
+    def act_guard(self, run: _RunState, current: str) -> None:
+        """Enforce timeout and consume one act from the budget."""
         if run.deadline is not None and time.time() > run.deadline:
             raise Anomaly("timeout", f"stuck in {current}")
         run.acts[current] = run.acts.get(current, 0) + 1
@@ -296,7 +324,6 @@ class _Core:
                 f"{current}: more than {self.max_acts_per_state} "
                 "actions without an observed transition",
             )
-        return None
 
     def act_decision(
         self, run: _RunState, current: str, result: Expect | Stay | Done
