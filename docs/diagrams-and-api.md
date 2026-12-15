@@ -3,7 +3,11 @@
 ## Diagrams from the code
 
 Declared transitions draw the diagram. Observed dynamic transitions
-and unknown episodes from the store draw dashed.
+and unknown episodes from the store draw dashed. A `"*"` wildcard
+transition, generic permission to reach any valid state, draws once
+as a dashed edge to an "any state" node, never as an edge to every
+state it permits; a named transition beside it keeps its own edge
+and label.
 
 ```python
 from expect_observe import Machine, State
@@ -47,7 +51,7 @@ each `transitions` value labels its edge.
 | `name` | `""`, rejected | Unique state name, explicit. |
 | `label` | `""` | Diagram label. Empty shows the name. |
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
-| `transitions` | `{}` | Target name to diagram label. |
+| `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
 | `final` | `False` | Reaching the state ends the job. |
 | `handoff` | `False` | `Done()` here pauses instead of ending. |
@@ -63,7 +67,7 @@ each `transitions` value labels its edge.
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
-| `machine.edges()` | Declared edges, and dynamic observed edges. |
+| `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
 | `AsyncMachine(...)`, `await machine.run(...)`, `await machine.resume(...)` | The async twin, built from `AsyncState` instances. |
 
@@ -80,6 +84,12 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
   `on_unknown`.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
   `timeout`, `act_budget`, `max_cycles`, plus `detail`.
+- `Runtime`: frozen snapshot of the running cycle, read inside
+  `detect()` and `act()` through `get_runtime()`: `state`,
+  `previous`, `expected`, `cycle`, `acts_in_state`,
+  `seconds_in_state`. See
+  [Evidence and context](evidence-and-context.md).
+- `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,

@@ -9,6 +9,7 @@ from typing import Any, cast
 from expect_observe.core import _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.machine import _MachineBase
+from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import AsyncState, _detect_arity
 from expect_observe.types import Detection, Mode, Paused, RunResult, UnknownState
 
@@ -104,21 +105,46 @@ class AsyncMachine(_MachineBase):
             collected[name] = await self._detect_one(state, world, ctx)
         return self._core.candidates_from_evidence(collected)
 
+    async def _candidates(self, world: Any, ctx: Any, run: _RunState) -> list[str]:
+        """Candidates inside a run, each detector seeing its runtime."""
+        collected: dict[str, Detection | None] = {}
+        for name, state in self.states.items():
+            runtime = self._core.runtime_snapshot(run, name)
+            collected[name] = await self._detect_one(state, world, ctx, runtime)
+        return self._core.candidates_from_evidence(collected)
+
     async def _detect_one(
-        self, state: AsyncState, world: Any, ctx: Any
+        self,
+        state: AsyncState,
+        world: Any,
+        ctx: Any,
+        runtime: Runtime | None = None,
     ) -> Detection | None:
-        """Run one detector; a raising detector simply does not match."""
+        """Run one detector; a raising detector simply does not match.
+
+        Inside a run the detector reads its cycle through
+        :func:`get_runtime`; the context variable is scoped to this
+        task, so concurrent machines never see each other's cycle.
+        """
         try:
             detect = cast("Callable[..., Any]", state.detect)
-            if _detect_arity(detect) >= 2:
-                return cast("Detection", await detect(world, ctx))
-            return cast("Detection", await detect(world))
+            if runtime is None:
+                if _detect_arity(detect) >= 2:
+                    return cast("Detection", await detect(world, ctx))
+                return cast("Detection", await detect(world))
+            with _runtime_scope(runtime):
+                if _detect_arity(detect) >= 2:
+                    return cast("Detection", await detect(world, ctx))
+                return cast("Detection", await detect(world))
         except Exception:  # a raising detector simply does not match
             return None
 
-    async def _still_observed(self, current: str, world: Any, ctx: Any) -> bool:
+    async def _still_observed(
+        self, current: str, world: Any, ctx: Any, run: _RunState
+    ) -> bool:
         """Reobserve ``current`` right before its ``act()``, as sync."""
-        result = await self._detect_one(self.states[current], world, ctx)
+        runtime = self._core.runtime_snapshot(run, current, expected=run.cycle_expected)
+        result = await self._detect_one(self.states[current], world, ctx, runtime)
         return self._core.record_detection(current, result)
 
     async def infer(
@@ -341,7 +367,8 @@ class AsyncMachine(_MachineBase):
             while max_cycles is None or run.cycles < max_cycles:
                 run.cycles += 1
                 try:
-                    observed = core.observation(run, await self.candidates(world, ctx))
+                    candidates = await self._candidates(world, ctx, run)
+                    observed = core.observation(run, candidates)
                 except Anomaly as e:
                     if on_anomaly:
                         on_anomaly(e)
@@ -360,16 +387,19 @@ class AsyncMachine(_MachineBase):
                 if finished is not None:
                     return finished
                 if core.reobserve_enabled(current) and not await self._still_observed(
-                    current, world, ctx
+                    current, world, ctx, run
                 ):
                     # The world changed between observation and
                     # action: never act on a stale state, consume no
                     # budget, and restart observing at once.
                     continue
                 core.act_guard(run, current)
-                decision = core.act_decision(
-                    run, current, await self.states[current].act(world, ctx)
+                runtime = core.runtime_snapshot(
+                    run, current, expected=run.cycle_expected
                 )
+                with _runtime_scope(runtime):
+                    outcome = await self.states[current].act(world, ctx)
+                decision = core.act_decision(run, current, outcome)
                 if isinstance(decision, Paused):
                     if on_handoff is not None and await on_handoff(decision):
                         core.handoff_resolved(run)

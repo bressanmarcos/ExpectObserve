@@ -130,9 +130,14 @@ after `Expect` or `Stay`, landing outside both the expected set and
 the declared `transitions` raises `undeclared`. Staying put, or
 taking a declared branch the expectation did not name, is accepted:
 expectation is not a promise of arrival, and timeout and act budget
-charge for waiting. After `None` any destination is accepted,
-because nothing was expected. Lenient mode records an undeclared
-destination as a dynamic transition and follows reality instead.
+charge for waiting. A state that can legitimately go anywhere, a
+popup returning to whichever screen it interrupted, declares
+`transitions = {"*": "close"}`: generic permission covering any
+valid destination, while `Expect` still names the intended one for
+tie-breaking, and an invented name still fails. After `None` any
+destination is accepted, because nothing was expected. Lenient mode
+records an undeclared destination as a dynamic transition and
+follows reality instead.
 
 When several states match at once, history and expectation break
 the tie. When no tie-break closes it, the machine raises an

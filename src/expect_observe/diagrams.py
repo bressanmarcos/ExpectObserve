@@ -2,12 +2,19 @@
 
 Mermaid, DOT, and a dependency-free SVG, all deterministic and
 built from the same edge sets: declared transitions solid, observed
-undeclared ones dashed, unknown episodes as a dashed node.
+undeclared ones dashed, unknown episodes as a dashed node. A
+wildcard transition draws once, as a dashed edge to an "any state"
+node, never as an edge to every state it permits.
 """
 
 from html import escape
 
-from expect_observe.state import _StateDefinition
+from expect_observe.state import (
+    WILDCARD,
+    _StateDefinition,
+    transition_allows,
+    transition_label,
+)
 from expect_observe.store import _Store
 from expect_observe.types import ObservedEntry
 
@@ -22,16 +29,66 @@ def edges(
     Expected edges recorded from ``Expect`` and ``Stay`` outcomes
     join the declared set, so a branch expectation draws an edge to
     each destination and ``Stay`` draws its self-edge, even when the
-    self-transition was never declared in ``transitions``.
+    self-transition was never declared in ``transitions``. The
+    wildcard is generic permission, not a destination, so it is not
+    an edge here and never expands into one edge per state; the
+    renderers draw it once against an "any state" node. An observed
+    transition the wildcard permits is declared, not dynamic.
 
     Returns:
-        A pair of edge sets: declared and expected transitions, and
-        observed transitions that were never declared.
+        A pair of edge sets: declared and expected transitions
+        between real states, and observed transitions that were
+        never declared.
     """
-    static = {(s.name, t) for s in states.values() for t in s.transitions}
+    static = {
+        (s.name, t)
+        for s in states.values()
+        for t in s.transitions
+        if t != WILDCARD and t in states
+    }
     static |= expected or set()
-    dynamic = {k for k, v in observed.items() if v.get("dynamic")}
+    dynamic = {
+        k
+        for k, v in observed.items()
+        if v.get("dynamic")
+        and k[0] in states
+        and not transition_allows(states[k[0]], k[1])
+    }
     return static, dynamic - static
+
+
+def _wildcard_sources(
+    states: dict[str, _StateDefinition],
+) -> list[str]:
+    """States declaring generic permission, in definition order."""
+    return [name for name, s in states.items() if WILDCARD in s.transitions]
+
+
+def _any_state_ids(
+    states: dict[str, _StateDefinition],
+) -> dict[str, str]:
+    """Diagram node id per wildcard source, colliding with nothing."""
+    taken = set(states)
+    ids: dict[str, str] = {}
+    for src in _wildcard_sources(states):
+        node = f"{src}_any"
+        while node in taken:
+            node += "_"
+        taken.add(node)
+        ids[src] = node
+    return ids
+
+
+def _edge_label(states: dict[str, _StateDefinition], src: str, dst: str) -> str | None:
+    """Label for a real edge: named wins, then the Stay self-edge."""
+    if dst in states[src].transitions:
+        return transition_label(states[src], dst)
+    return "stay" if src == dst else None
+
+
+def _dot_label(label: str) -> str:
+    """Escape a label for a quoted DOT string."""
+    return label.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def to_mermaid(
@@ -58,9 +115,14 @@ def to_mermaid(
         for check in s.checks:
             lines.append(f"    note right of {s.name}: {check}")
     for src, dst in sorted(static):
-        label = states[src].transitions.get(dst) or ("stay" if src == dst else None)
+        label = _edge_label(states, src, dst)
         suffix = f" : {label}" if label else ""
         lines.append(f"    {src} --> {dst}{suffix}")
+    for src, node in _any_state_ids(states).items():
+        lines.append(f'    state "any state" as {node}')
+        label = states[src].transitions[WILDCARD]
+        suffix = f" : {label}" if label else ""
+        lines.append(f"    {src} -.-> {node}{suffix}")
     for src, dst in sorted(dynamic - static):
         n = observed[(src, dst)]["count"]
         lines.append(f"    {src} --> {dst} : dynamic x{n}")
@@ -94,7 +156,15 @@ def to_dot(
         shape = "doublecircle" if s.final else "circle"
         lines.append(f"    {s.name} [shape={shape}];")
     for src, dst in sorted(static):
-        lines.append(f"    {src} -> {dst};")
+        label = _edge_label(states, src, dst)
+        suffix = f' [label="{_dot_label(label)}"]' if label else ""
+        lines.append(f"    {src} -> {dst}{suffix};")
+    for src, node in _any_state_ids(states).items():
+        lines.append(f'    {node} [shape=box, style=dashed, label="any state"];')
+        label = states[src].transitions[WILDCARD] or "any state"
+        lines.append(
+            f'    {src} -> {node} [style=dashed, label="{_dot_label(label)}"];'
+        )
     for src, dst in sorted(dynamic - static):
         lines.append(f'    {src} -> {dst} [style=dashed, label="dynamic"];')
     if store.unknown_episodes:
@@ -133,11 +203,19 @@ def to_svg(
     for depth, names in enumerate(layers):
         for i, name in enumerate(names):
             pos[name] = (110 + depth * 210, 90 + i * 110)
-    width = 110 + len(layers) * 210
+    any_ids = _any_state_ids(states)
+    extra_columns = (1 if any_ids else 0) + (1 if store.unknown_episodes else 0)
+    width = 110 + (len(layers) + extra_columns) * 210
+    for i, node in enumerate(any_ids.values()):
+        pos[node] = (110 + len(layers) * 210, 90 + i * 110)
     if store.unknown_episodes:
-        pos["unknown_observed"] = (width - 100, 90)
-        width += 210
-    height = 90 + max(len(layer) for layer in layers) * 110
+        column = len(layers) + (1 if any_ids else 0)
+        pos["unknown_observed"] = (110 + column * 210, 90)
+    rows = max(
+        [len(layer) for layer in layers]
+        + [len(any_ids), 1 if store.unknown_episodes else 0]
+    )
+    height = 90 + rows * 110
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" '
         f'viewBox="0 0 {width} {height}" font-family="sans-serif">',
@@ -148,14 +226,19 @@ def to_svg(
         f'<text x="30" y="36" font-size="20" font-weight="bold">{escape(name)}</text>',
     ]
     for src, dst in sorted(static):
+        out.append(_svg_edge(pos, src, dst, label=_edge_label(states, src, dst)))
+    for src, node in any_ids.items():
+        label = states[src].transitions[WILDCARD] or "any state"
+        out.append(_svg_edge(pos, src, node, dashed=True, label=label))
+        x, y = pos[node]
         out.append(
-            _svg_edge(
-                pos,
-                src,
-                dst,
-                label=states[src].transitions.get(dst)
-                or ("stay" if src == dst else None),
-            )
+            f'<rect x="{x - 60}" y="{y - 24}" width="120" '
+            f'height="48" rx="14" fill="#fff8e1" stroke="#ef6c00" '
+            f'stroke-width="2" stroke-dasharray="6,4"/>'
+        )
+        out.append(
+            f'<text x="{x}" y="{y + 5}" font-size="14" '
+            f'text-anchor="middle">any state</text>'
         )
     for src, dst in sorted(dynamic - static):
         n = observed[(src, dst)]["count"]

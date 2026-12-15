@@ -123,4 +123,92 @@ print(machine.run({"celsius": 200}, ctx={}, poll=0).state)
 Full example:
 [state_dependencies.py](../examples/state_dependencies.py).
 
+## Read the runtime
+
+`ctx` is yours and the machine never touches it. What only the
+machine knows, a state reads through `get_runtime()`: a frozen
+snapshot of the cycle now running. The case that pays for it is a
+popup that interrupts any screen and must return where it came
+from, without bookkeeping in `ctx`:
+
+```python
+from expect_observe import Expect, Machine, State, get_runtime
+
+
+class Login(State):
+    name = "login"
+    transitions = {"inbox": "signed in", "banner": "banner opened"}
+
+    def detect(self, page):
+        return page["screen"] == "login" and not page["banner"]
+
+    def act(self, page, ctx):
+        if not page["banner_shown"]:
+            page["banner"] = True
+            page["banner_shown"] = True
+            return Expect("inbox")
+        page["screen"] = "inbox"
+        return Expect("inbox")
+
+
+class Banner(State):
+    name = "banner"
+    transitions = {"*": "close"}
+
+    def detect(self, page):
+        return page["banner"]
+
+    def act(self, page, ctx):
+        runtime = get_runtime()
+        assert runtime.previous is not None
+        page["banner"] = False
+        return Expect(runtime.previous)
+
+
+class Inbox(State):
+    name = "inbox"
+    final = True
+
+    def detect(self, page):
+        return page["screen"] == "inbox"
+
+
+machine = Machine("popup", states=[Login(), Banner(), Inbox()], mode="strict")
+page = {"screen": "login", "banner": False, "banner_shown": False}
+print(machine.run(page, ctx={}, poll=0).state)
+```
+
+The banner declares `transitions = {"*": "close"}`: generic
+permission to reach any valid state, because a popup can interrupt
+a screen nobody listed. Permission is not intent. `Expect` still
+names where this closing aims, `runtime.previous`, and that name
+guides tie-breaking on the next observation. In strict mode the
+wildcard accepts the intention and the observed destination, while
+an expected name that is not a state in the machine still raises
+`undeclared`: `"*"` permits any valid destination, never an
+invented one. A named transition can sit beside the wildcard, and
+its label wins for that destination in diagrams, where the wildcard
+itself draws once against an "any state" node instead of an edge to
+every state.
+
+The snapshot is a portrait, not the machine: read-only, one per
+cycle, and gone when the call returns. Its fields:
+
+- `state`: the state whose `detect()` or `act()` is running.
+- `previous`: the last observed state before it, or `None` at the
+  start of a job.
+- `expected`: destinations the last action expected, empty when
+  nothing was expected.
+- `cycle`: cycle number in this stretch of the job, from 1.
+- `acts_in_state`: actions started in the current stay, the
+  running one included inside `act()`.
+- `seconds_in_state`: seconds since the transition into the state.
+
+`get_runtime()` works in `detect()`, in `act()`, and in helpers
+they call, with no parameter threaded through signatures.
+Concurrent async machines each see their own snapshot. Outside a
+run there is no cycle to describe, and the call raises
+`NoActiveRun` instead of inventing one. A state that never calls
+it stays pure and testable in isolation.
+
 Next: [Browser automation](browser-automation.md).

@@ -8,6 +8,7 @@ from typing import Any, Self, cast
 
 from expect_observe.core import _Core, _RunState
 from expect_observe.errors import Anomaly
+from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import State, _detect_arity, _StateDefinition
 from expect_observe.types import (
     Detection,
@@ -159,8 +160,12 @@ class _MachineBase:
         """Return declared and dynamic edges.
 
         Returns:
-            A pair of edge sets: declared transitions, and observed
-            transitions that were never declared.
+            A pair of edge sets: declared transitions between real
+            states, and observed transitions that were never
+            declared. A ``"*"`` wildcard is generic permission, not
+            a destination, so it appears in neither set and never
+            expands into an edge per state; diagrams draw it once
+            against an "any state" node.
         """
         return self._core.edges()
 
@@ -313,24 +318,53 @@ class Machine(_MachineBase):
         }
         return self._core.candidates_from_evidence(collected)
 
-    def _detect_one(self, state: State, world: Any, ctx: Any) -> Detection | None:
-        """Run one detector; a raising detector simply does not match."""
+    def _candidates(self, world: Any, ctx: Any, run: _RunState) -> list[str]:
+        """Candidates inside a run, each detector seeing its runtime."""
+        collected = {
+            name: self._detect_one(
+                state, world, ctx, self._core.runtime_snapshot(run, name)
+            )
+            for name, state in self.states.items()
+        }
+        return self._core.candidates_from_evidence(collected)
+
+    def _detect_one(
+        self,
+        state: State,
+        world: Any,
+        ctx: Any,
+        runtime: Runtime | None = None,
+    ) -> Detection | None:
+        """Run one detector; a raising detector simply does not match.
+
+        Inside a run the detector reads its cycle through
+        :func:`get_runtime`; outside one there is no snapshot and
+        the call raises :class:`NoActiveRun` in the detector.
+        """
         try:
             detect = cast("Callable[..., Any]", state.detect)
-            if _detect_arity(detect) >= 2:
-                return cast("Detection", detect(world, ctx))
-            return cast("Detection", detect(world))
+            if runtime is None:
+                if _detect_arity(detect) >= 2:
+                    return cast("Detection", detect(world, ctx))
+                return cast("Detection", detect(world))
+            with _runtime_scope(runtime):
+                if _detect_arity(detect) >= 2:
+                    return cast("Detection", detect(world, ctx))
+                return cast("Detection", detect(world))
         except Exception:  # a raising detector simply does not match
             return None
 
-    def _still_observed(self, current: str, world: Any, ctx: Any) -> bool:
+    def _still_observed(
+        self, current: str, world: Any, ctx: Any, run: _RunState
+    ) -> bool:
         """Reobserve ``current`` right before its ``act()``.
 
         True means the state still matches and the action may run.
         False means the world moved on: the action is aborted and
         the cycle restarts from a fresh observation.
         """
-        result = self._detect_one(self.states[current], world, ctx)
+        runtime = self._core.runtime_snapshot(run, current, expected=run.cycle_expected)
+        result = self._detect_one(self.states[current], world, ctx, runtime)
         return self._core.record_detection(current, result)
 
     def infer(
@@ -424,8 +458,11 @@ class Machine(_MachineBase):
         ``Expect`` names acceptable destinations, one or several for
         a branch, combined with ``or`` if wished: it guides the next
         observation and, in strict mode, every destination must be
-        declared and landing outside both the expected set and the
-        declared transitions is an ``undeclared`` anomaly. ``Stay``
+        declared, by name or by a ``"*"`` wildcard transition
+        permitting any valid state, and landing outside both the
+        expected set and the declared transitions is an
+        ``undeclared`` anomaly. The wildcard never validates an
+        invented name. ``Stay``
         is exact sugar for expecting the current state. ``None``,
         including no return, expects nothing and accepts any
         destination. ``Done`` ends the job, except in a
@@ -625,7 +662,7 @@ class Machine(_MachineBase):
             while max_cycles is None or run.cycles < max_cycles:
                 run.cycles += 1
                 try:
-                    observed = core.observation(run, self.candidates(world, ctx))
+                    observed = core.observation(run, self._candidates(world, ctx, run))
                 except Anomaly as e:
                     if on_anomaly:
                         on_anomaly(e)
@@ -644,16 +681,19 @@ class Machine(_MachineBase):
                 if finished is not None:
                     return finished
                 if core.reobserve_enabled(current) and not self._still_observed(
-                    current, world, ctx
+                    current, world, ctx, run
                 ):
                     # The world changed between observation and
                     # action: never act on a stale state, consume no
                     # budget, and restart observing at once.
                     continue
                 core.act_guard(run, current)
-                decision = core.act_decision(
-                    run, current, self.states[current].act(world, ctx)
+                runtime = core.runtime_snapshot(
+                    run, current, expected=run.cycle_expected
                 )
+                with _runtime_scope(runtime):
+                    outcome = self.states[current].act(world, ctx)
+                decision = core.act_decision(run, current, outcome)
                 if isinstance(decision, Paused):
                     if on_handoff is not None and on_handoff(decision):
                         core.handoff_resolved(run)

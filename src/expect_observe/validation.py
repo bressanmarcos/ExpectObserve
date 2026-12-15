@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from expect_observe.state import _StateDefinition
+from expect_observe.state import WILDCARD, _StateDefinition
 
 
 def validate_run_args(poll: float, max_cycles: int | None) -> None:
@@ -43,6 +43,11 @@ def validate_states(
             raise ValueError(
                 f"{type(state).__name__} must set a non-empty name class attribute"
             )
+        if state.name == WILDCARD:
+            raise ValueError(
+                f"state name {WILDCARD!r} is reserved for the wildcard "
+                "transition permitting any valid destination"
+            )
         if state.handoff and (not isinstance(state.need, str) or not state.need):
             raise ValueError(
                 f"state {state.name!r}: a handoff state must declare "
@@ -77,7 +82,7 @@ def validate_states(
         by_name[state.name] = state
     for state in states:
         for target in state.transitions:
-            if target not in by_name:
+            if target != WILDCARD and target not in by_name:
                 raise ValueError(f"{state.name} -> {target}: unknown state")
     if not perpetual and not any(state.final for state in states):
         raise ValueError(

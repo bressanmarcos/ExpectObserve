@@ -55,6 +55,15 @@ Playwright's async page. Both share one decision core: evidence
 collection, acting, callbacks, and sleeping are the only loop-specific
 parts, and sync and async states never mix in one machine.
 
+Inside ``detect()`` and ``act()``, :func:`get_runtime` returns a
+frozen :class:`Runtime` snapshot of the cycle: the state running,
+the previous observed state, the expected destinations, the cycle
+number, and how long and how many actions the current stay has
+taken. It is a portrait to read, never the machine to write to, and
+outside a run it raises :class:`NoActiveRun`. A popup state uses it
+to return where it interrupted without bookkeeping in ``ctx``,
+which stays entirely the caller's.
+
 A machine runs a finite task by default, ending at a final state or
 ``Done``. With ``perpetual=True`` it needs no final state: it keeps
 observing and acting, resting in a state with ``Stay`` or ``None`` when there is
@@ -66,8 +75,14 @@ be turned off explicitly with ``None``.
 import logging
 
 from expect_observe.async_machine import AsyncMachine
-from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
+from expect_observe.errors import (
+    Anomaly,
+    MachineAlreadyRan,
+    NoActiveRun,
+    ResumeNotAllowed,
+)
 from expect_observe.machine import Machine
+from expect_observe.runtime import Runtime, get_runtime
 from expect_observe.state import AsyncState, State
 from expect_observe.types import (
     Detection,
@@ -96,15 +111,18 @@ __all__ = [
     "Machine",
     "MachineAlreadyRan",
     "Mode",
+    "NoActiveRun",
     "ObservedEvidence",
     "Outcome",
     "Paused",
     "ResumeNotAllowed",
     "RunResult",
+    "Runtime",
     "State",
     "Stay",
     "UnknownState",
     "__version__",
+    "get_runtime",
 ]
 
 __version__ = "0.1.0"
