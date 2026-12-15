@@ -63,7 +63,7 @@ Divergence is named, never guessed:
 | --- | --- |
 | `unknown` | No state matched past the grace cycles. |
 | `ambiguous` | Several states matched and no tie-break closed it. |
-| `undeclared` | Strict mode, an `Expect` toward an undeclared target. |
+| `undeclared` | Strict mode: an `Expect` naming an undeclared target, or observation after `Expect` or `Stay` landing outside both the expected set and the declared transitions. After `None` any destination is accepted. |
 | `timeout` | A state stayed past its `timeout`. |
 | `act_budget` | Too many `act()` calls in one continuous stay. |
 | `max_cycles` | The run exceeded its cycle budget. |
@@ -127,7 +127,7 @@ machine followed reality, recorded the undeclared transition as
 dynamic, and finished. That is lenient mode, the default: the model
 learns from reality, and you promote the branch to declared later.
 
-- `mode="strict"`: an undeclared `Expect` raises `undeclared`.
+- `mode="strict"`: destinations must be named, in the expectation or in `transitions`; outside both raises `undeclared`.
 - Lenient forgives a transition between known states. It does not
   invent a state nobody modeled. Grace and a loading state are for
   that.

@@ -42,9 +42,9 @@ It prints `open`. The pieces:
   target for diagrams.
 - `final = True` ends the job when the state is observed.
 
-## Expect, Stay, Done
+## What act() returns
 
-`act()` returns one of three outcomes:
+`act()` returns an `Outcome`: `Expect`, `Stay`, `Done`, or `None`.
 
 ```python
 from expect_observe import Expect, Machine, State, Stay
@@ -78,11 +78,61 @@ world = {"screen": "waiting"}
 print(machine.run(world, ctx={}, poll=0).state)
 ```
 
-- `Expect("ready")`: I aimed there. The next cycle observes and
-  confirms, or finds something else and follows that instead.
-- `Stay()`: I am still working here. Observe again.
-- `Done()`: my work is finished. In a handoff state it pauses, see
-  [Pause for a human](handoff.md). Elsewhere it ends the job.
+| Return | Intention |
+| --- | --- |
+| `Expect("ready")` | I aimed there. The next cycle observes and confirms, or finds something else. |
+| `Expect("inbox", "error")` | A branch: either destination confirms. `Expect("inbox") \| Expect("error")` is the same value. |
+| `Stay()` | Sugar for `Expect(current_state)`: I expect to still be here, with the tie-breaking bias and self-edge that implies. |
+| `None`, or no return | Nothing is expected. The action was self-contained, and any destination is accepted. Closing a popup is this case. |
+| `Done()` | My work is finished. In a handoff state it pauses, see [Pause for a human](handoff.md). Elsewhere it ends the job. |
+
+A login is a branch, so the expectation names both destinations:
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class Login(State):
+    name = "login"
+    transitions = {"inbox": "accepted", "error": "rejected"}
+
+    def detect(self, world):
+        return world["screen"] == "login"
+
+    def act(self, world, ctx):
+        world["screen"] = "error" if world["bad_password"] else "inbox"
+        return Expect("inbox") | Expect("error")
+
+
+class Inbox(State):
+    name = "inbox"
+    final = True
+
+    def detect(self, world):
+        return world["screen"] == "inbox"
+
+
+class Error(State):
+    name = "error"
+    final = True
+
+    def detect(self, world):
+        return world["screen"] == "error"
+
+
+machine = Machine("login", states=[Login(), Inbox(), Error()], mode="strict")
+world = {"screen": "login", "bad_password": True}
+print(machine.run(world, ctx={}, poll=0).state)
+```
+
+It prints `error`. Strict mode is a contract about destinations:
+after `Expect` or `Stay`, landing outside both the expected set and
+the declared `transitions` raises `undeclared`. Staying put, or
+taking a declared branch the expectation did not name, is accepted:
+expectation is not a promise of arrival, and timeout and act budget
+charge for waiting. After `None` any destination is accepted,
+because nothing was expected. Lenient mode records an undeclared
+destination as a dynamic transition and follows reality instead.
 
 When several states match at once, history and expectation break
 the tie. When no tie-break closes it, the machine raises an

@@ -15,16 +15,23 @@ from expect_observe.types import ObservedEntry
 def edges(
     states: dict[str, _StateDefinition],
     observed: dict[tuple[str, str], ObservedEntry],
+    expected: set[tuple[str, str]] | None = None,
 ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     """Return declared and dynamic edges.
 
+    Expected edges recorded from ``Expect`` and ``Stay`` outcomes
+    join the declared set, so a branch expectation draws an edge to
+    each destination and ``Stay`` draws its self-edge, even when the
+    self-transition was never declared in ``transitions``.
+
     Returns:
-        A pair of edge sets: declared transitions, and observed
-        transitions that were never declared.
+        A pair of edge sets: declared and expected transitions, and
+        observed transitions that were never declared.
     """
     static = {(s.name, t) for s in states.values() for t in s.transitions}
+    static |= expected or set()
     dynamic = {k for k, v in observed.items() if v.get("dynamic")}
-    return static, dynamic
+    return static, dynamic - static
 
 
 def to_mermaid(
@@ -32,6 +39,7 @@ def to_mermaid(
     states: dict[str, _StateDefinition],
     observed: dict[tuple[str, str], ObservedEntry],
     store: _Store,
+    expected: set[tuple[str, str]] | None = None,
 ) -> str:
     """Render the machine as a Mermaid ``stateDiagram-v2``.
 
@@ -42,7 +50,7 @@ def to_mermaid(
     Returns:
         The diagram source.
     """
-    static, dynamic = edges(states, observed)
+    static, dynamic = edges(states, observed, expected)
     lines = ["stateDiagram-v2"]
     for s in states.values():
         if s.label:
@@ -50,7 +58,7 @@ def to_mermaid(
         for check in s.checks:
             lines.append(f"    note right of {s.name}: {check}")
     for src, dst in sorted(static):
-        label = states[src].transitions.get(dst)
+        label = states[src].transitions.get(dst) or ("stay" if src == dst else None)
         suffix = f" : {label}" if label else ""
         lines.append(f"    {src} --> {dst}{suffix}")
     for src, dst in sorted(dynamic - static):
@@ -71,6 +79,7 @@ def to_dot(
     states: dict[str, _StateDefinition],
     observed: dict[tuple[str, str], ObservedEntry],
     store: _Store,
+    expected: set[tuple[str, str]] | None = None,
 ) -> str:
     """Render the machine as a Graphviz DOT digraph.
 
@@ -79,7 +88,7 @@ def to_dot(
     Returns:
         The diagram source.
     """
-    static, dynamic = edges(states, observed)
+    static, dynamic = edges(states, observed, expected)
     lines = [f'digraph "{name}" {{', "    rankdir=LR;"]
     for s in states.values():
         shape = "doublecircle" if s.final else "circle"
@@ -106,6 +115,7 @@ def to_svg(
     states: dict[str, _StateDefinition],
     observed: dict[tuple[str, str], ObservedEntry],
     store: _Store,
+    expected: set[tuple[str, str]] | None = None,
 ) -> str:
     """Render the machine as a standalone SVG, no dependencies.
 
@@ -117,7 +127,7 @@ def to_svg(
     Returns:
         The SVG document.
     """
-    static, dynamic = edges(states, observed)
+    static, dynamic = edges(states, observed, expected)
     layers = _layers(states, static | dynamic)
     pos: dict[str, tuple[int, int]] = {}
     for depth, names in enumerate(layers):
@@ -138,7 +148,15 @@ def to_svg(
         f'<text x="30" y="36" font-size="20" font-weight="bold">{escape(name)}</text>',
     ]
     for src, dst in sorted(static):
-        out.append(_svg_edge(pos, src, dst, label=states[src].transitions.get(dst)))
+        out.append(
+            _svg_edge(
+                pos,
+                src,
+                dst,
+                label=states[src].transitions.get(dst)
+                or ("stay" if src == dst else None),
+            )
+        )
     for src, dst in sorted(dynamic - static):
         n = observed[(src, dst)]["count"]
         out.append(_svg_edge(pos, src, dst, dashed=True, label=f"dynamic x{n}"))

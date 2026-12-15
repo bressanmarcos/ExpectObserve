@@ -19,6 +19,7 @@ from expect_observe.types import (
     Mode,
     ObservedEntry,
     ObservedEvidence,
+    Outcome,
     Paused,
     RunResult,
     Stay,
@@ -41,7 +42,8 @@ class _RunState:
     """
 
     last: str | None = None
-    expected: str | None = None
+    expected: tuple[str, ...] | None = None
+    expected_from: str | None = None
     deadline: float | None = None
     acts: dict[str, int] = field(default_factory=dict)
     cycles: int = 0
@@ -96,6 +98,7 @@ class _Core:
         self.evidence: ObservedEvidence = {}
         self._store = _Store(store)
         self._unknown_episodes: list[UnknownState] = []
+        self._expected_edges: set[tuple[str, str]] = set()
         self._ran = False
         self._paused_handoff: str | None = None
         self._resume_blocked_reason = "it has not run yet"
@@ -179,14 +182,21 @@ class _Core:
         setting = self.states[current].reobserve_before_act
         return self.reobserve_before_act if setting is None else setting
 
-    def decide(self, cands: list[str], last: str | None, expected: str | None) -> str:
+    def decide(
+        self,
+        cands: list[str],
+        last: str | None,
+        expected: str | Iterable[str] | None,
+    ) -> str:
         """Decide the observed state from candidates and history.
 
         Exactly one candidate confirms itself. With several, history
         breaks the tie: candidates reachable from ``last`` by a
         declared or observed transition, or equal to ``last``, are
-        kept; the expected state wins among them, and a single
-        survivor becomes the observed state.
+        kept; a single expected destination among them wins, and a
+        single survivor becomes the observed state. Several expected
+        destinations matching at once stay ambiguous: the evidence
+        itself does not say which branch the world took.
         """
         if not cands:
             raise Anomaly("unknown", "no detect() matched")
@@ -198,8 +208,10 @@ class _Core:
             reachable |= {t for (f, t) in self._store.observed if f == last}
             reachable.add(last)
         narrowed = [c for c in cands if c in reachable]
-        if expected is not None and expected in narrowed:
-            return expected
+        expected_set = _expected_set(expected)
+        favored = [c for c in narrowed if c in expected_set]
+        if len(favored) == 1:
+            return favored[0]
         if len(narrowed) == 1:
             return narrowed[0]
         raise Anomaly("ambiguous", f"candidates={cands} last={last}")
@@ -217,7 +229,9 @@ class _Core:
         if cands:
             if run.unknown_episode is not None:
                 self._close_unknown_episode(run)
-            return self.decide(cands, run.last, run.expected)
+            current = self.decide(cands, run.last, run.expected)
+            self._validate_observed(run, current)
+            return current
         run.unknown_cycles += 1
         unknown = UnknownState(
             previous=run.last,
@@ -235,6 +249,31 @@ class _Core:
             self._close_unknown_episode(run)
             raise Anomaly("unknown", unknown.message)
         return unknown
+
+    def _validate_observed(self, run: _RunState, current: str) -> None:
+        """Apply the strict contract to an observed destination.
+
+        After ``Expect`` or ``Stay``, landing outside both the
+        expected set and the origin state's declared transitions is
+        ``undeclared``. Staying put and declared branches are
+        accepted even when the expectation is not confirmed. After
+        ``None`` there is no expectation, so any destination is
+        accepted. Lenient mode records dynamic transitions and
+        follows reality, so it never raises here.
+        """
+        if self.mode != "strict" or run.expected is None:
+            return
+        origin = run.expected_from
+        if origin is None or current == origin:
+            return
+        if current in run.expected:
+            return
+        if current in self.states[origin].transitions:
+            return
+        raise Anomaly(
+            "undeclared",
+            f"{origin} -> {current} is neither expected {run.expected} nor declared",
+        )
 
     def _unknown_message(self, run: _RunState) -> str:
         """Generic unknown explanation, evidence last, no domain words."""
@@ -275,13 +314,14 @@ class _Core:
 
     def observe_decision(self, run: _RunState, current: str) -> None:
         """Record entering ``current``: transition, clock, budget."""
+        run.expected = None
+        run.expected_from = None
         if current == run.last and run.entered:
             return
         if run.last is not None and current != run.last:
             self._store.record(run.last, current, self.states)
         run.last = current
         run.entered = True
-        run.expected = None
         timeout = self.states[current].timeout
         run.deadline = None if timeout is None else time.time() + timeout
         # The budget bounds one continuous stay in a state, so an
@@ -326,15 +366,22 @@ class _Core:
             )
 
     def act_decision(
-        self, run: _RunState, current: str, result: Expect | Stay | Done
+        self, run: _RunState, current: str, result: Outcome
     ) -> RunResult | None:
         """Decide what an ``act()`` outcome means for the job.
 
-        ``None`` means keep cycling. A :class:`Paused` is a declared
-        handoff pause the loop may still resolve through its
-        callback before recording it with :meth:`pause`.
+        Returning ``None`` from this method means keep cycling. A
+        :class:`Paused` is a declared handoff pause the loop may
+        still resolve through its callback before recording it with
+        :meth:`pause`. An ``act()`` outcome of ``None`` means nothing
+        is expected. ``Stay`` is exact sugar for expecting the
+        current state.
         """
         state = self.states[current]
+        if result is None:
+            run.expected = None
+            run.expected_from = None
+            return None
         if isinstance(result, Done):
             if state.handoff:
                 return Paused(
@@ -347,14 +394,29 @@ class _Core:
                 f"the job ended with Done in state {current!r}, "
                 "which is not a handoff state",
             )
+        if isinstance(result, Stay):
+            result = Expect(current)
         if isinstance(result, Expect):
-            if result.target not in state.transitions and self.mode == "strict":
-                raise Anomaly(
-                    "undeclared",
-                    f"{current} -> {result.target} is not declared",
-                )
-            run.expected = result.target
-        return None
+            if self.mode == "strict":
+                for target in result.targets:
+                    if target != current and target not in state.transitions:
+                        raise Anomaly(
+                            "undeclared",
+                            f"{current} -> {target} is not declared",
+                        )
+            run.expected = result.targets
+            run.expected_from = current
+            # Only the self-edge needs recording: declared branch
+            # destinations already draw from ``transitions``, and an
+            # undeclared expected destination stays dynamic when
+            # observed in lenient mode.
+            if current in result.targets:
+                self._expected_edges.add((current, current))
+            return None
+        raise TypeError(
+            f"act() in state {current!r} returned {result!r}: "
+            "expected Expect, Stay, Done, or None"
+        )
 
     def pause(self, paused: Paused) -> Paused:
         """Record an unresolved handoff pause for a later resume."""
@@ -366,6 +428,7 @@ class _Core:
         """Reset budget and clock after an inline handoff resolution."""
         run.entered = False
         run.expected = None
+        run.expected_from = None
         run.deadline = None
         run.acts = {}
 
@@ -394,22 +457,43 @@ class _Core:
 
     def edges(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
         """Return declared and dynamic edges."""
-        return diagrams.edges(self.states, self._store.observed)
+        return diagrams.edges(self.states, self._store.observed, self._expected_edges)
 
     def to_mermaid(self) -> str:
         """Render the machine as a Mermaid ``stateDiagram-v2``."""
         return diagrams.to_mermaid(
-            self.name, self.states, self._store.observed, self._store
+            self.name,
+            self.states,
+            self._store.observed,
+            self._store,
+            self._expected_edges,
         )
 
     def to_dot(self) -> str:
         """Render the machine as a Graphviz DOT digraph."""
         return diagrams.to_dot(
-            self.name, self.states, self._store.observed, self._store
+            self.name,
+            self.states,
+            self._store.observed,
+            self._store,
+            self._expected_edges,
         )
 
     def to_svg(self) -> str:
         """Render the machine as a standalone SVG, no dependencies."""
         return diagrams.to_svg(
-            self.name, self.states, self._store.observed, self._store
+            self.name,
+            self.states,
+            self._store.observed,
+            self._store,
+            self._expected_edges,
         )
+
+
+def _expected_set(expected: str | Iterable[str] | None) -> set[str]:
+    """Normalize an expectation argument to a set of state names."""
+    if expected is None:
+        return set()
+    if isinstance(expected, str):
+        return {expected}
+    return set(expected)

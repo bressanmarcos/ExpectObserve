@@ -125,7 +125,7 @@ class AsyncMachine(_MachineBase):
         self,
         world: Any,
         last: str | None = None,
-        expected: str | None = None,
+        expected: str | Iterable[str] | None = None,
         ctx: Any = None,
     ) -> str:
         """Observe the current state. The world decides.
@@ -137,7 +137,7 @@ class AsyncMachine(_MachineBase):
         Args:
             world: The observed object passed to each ``detect()``.
             last: Last observed state, if any.
-            expected: Expected state from the last action's ``Expect``,
+            expected: Expected destinations from the last action,
                 if any.
             ctx: Context passed to Mealy detectors.
 
@@ -154,7 +154,7 @@ class AsyncMachine(_MachineBase):
         self,
         world: Any,
         last: str | None = None,
-        expected: str | None = None,
+        expected: str | Iterable[str] | None = None,
         ctx: Any = None,
     ) -> str:
         """Return the observed state, applying the uniqueness guard.
@@ -165,7 +165,7 @@ class AsyncMachine(_MachineBase):
         Args:
             world: The observed object passed to each ``detect()``.
             last: Last observed state, if any.
-            expected: Expected state from the last action's ``Expect``,
+            expected: Expected destinations from the last action,
                 if any.
             ctx: Context passed to Mealy detectors.
 

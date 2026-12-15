@@ -5,7 +5,7 @@ evidence, and divergence is a named anomaly. The observed state is
 always read from the world: each state confirms
 itself through ``detect()``, ideally with several independent pieces of
 evidence. A transition is never taken on faith. ``act()`` returns
-``Expect(target)`` naming the expected state as a statement of intent,
+``Expect(...)`` naming acceptable destinations as a statement of intent,
 and the transition only becomes real when the target state's
 ``detect()`` confirms it as the observed state on a later cycle.
 
@@ -57,7 +57,7 @@ parts, and sync and async states never mix in one machine.
 
 A machine runs a finite task by default, ending at a final state or
 ``Done``. With ``perpetual=True`` it needs no final state: it keeps
-observing and acting, resting in a state with ``Stay`` when there is
+observing and acting, resting in a state with ``Stay`` or ``None`` when there is
 nothing to do, until the caller asks it to stop. That is still a
 single run, one long one. The guards that bound a finite run can each
 be turned off explicitly with ``None``.
@@ -77,6 +77,7 @@ from expect_observe.types import (
     Finished,
     Mode,
     ObservedEvidence,
+    Outcome,
     Paused,
     RunResult,
     Stay,
@@ -96,6 +97,7 @@ __all__ = [
     "MachineAlreadyRan",
     "Mode",
     "ObservedEvidence",
+    "Outcome",
     "Paused",
     "ResumeNotAllowed",
     "RunResult",

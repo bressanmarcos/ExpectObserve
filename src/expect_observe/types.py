@@ -4,7 +4,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 Mode = Literal["lenient", "strict"]
-"""How ``run()`` treats an ``Expect`` towards an undeclared target."""
+"""How ``run()`` treats undeclared destinations.
+
+Lenient records them as dynamic transitions and follows reality.
+Strict raises ``undeclared`` when an expectation names one, or when
+observation after ``Expect`` or ``Stay`` lands outside both the
+expected set and the declared transitions. After ``None`` nothing
+was expected, so any destination is accepted in either mode.
+"""
 
 ObservedEntry = dict[str, Any]
 """One recorded transition: count, last_seen timestamp, dynamic flag."""
@@ -30,23 +37,58 @@ ObservedEvidence = dict[str, Evidence]
 """Evidence from every state in one observation, keyed by state name."""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Expect:
-    """The expected state: intent, to be confirmed by observation.
+    """Expected destinations: intent, to be confirmed by observation.
+
+    One destination is the simple form, ``Expect("inbox")``. Several
+    name a branch, ``Expect("inbox", "error")``: any of them confirms
+    the expectation. The ``or`` operator combines expectations, so
+    ``Expect("inbox") | Expect("error")`` is the same value. The set
+    guides tie-breaking when several states match, and in strict mode
+    every destination must be declared, apart from the current state
+    itself. Expectation is not a promise of arrival: staying put, or
+    landing on another declared transition, is accepted; timeout and
+    act budget are what charge for waiting.
 
     Attributes:
-        target: Name of the expected state the action aims to reach.
+        targets: Names of the acceptable destination states, in the
+            order given, without duplicates.
     """
 
-    target: str
+    targets: tuple[str, ...]
+
+    def __init__(self, *targets: str) -> None:
+        """Name one or more acceptable destination states."""
+        if not targets:
+            raise ValueError("Expect needs at least one target state")
+        if not all(isinstance(target, str) and target for target in targets):
+            raise ValueError("Expect targets must be non-empty state names")
+        object.__setattr__(self, "targets", tuple(dict.fromkeys(targets)))
+
+    @property
+    def target(self) -> str:
+        """The first expected destination, for the single-target form."""
+        return self.targets[0]
+
+    def __or__(self, other: object) -> "Expect":
+        """Combine two expectations into one acceptable set."""
+        if not isinstance(other, Expect):
+            return NotImplemented
+        return Expect(*self.targets, *other.targets)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Stay:
-    """Remain in the observed state for another cycle.
+    """Expect to remain in the current state for another cycle.
 
-    In formal terms this is a stuttering step: a cycle passes and the
-    observed state does not change.
+    Exact sugar for ``Expect(current_state)``: the same tie-breaking
+    bias in favor of the current state, the same self-edge in
+    diagrams, and the same strict contract, where leaving for an
+    undeclared destination is an ``undeclared`` anomaly. Leaving for
+    a declared transition is a legitimate branch. The self-edge
+    needs no declaration in ``transitions``. When the action is
+    self-contained and nothing is expected, return ``None`` instead.
     """
 
 
@@ -60,6 +102,17 @@ class Done:
     """
 
 
+Outcome = Expect | Stay | Done | None
+"""What ``act()`` returns.
+
+``Expect`` names acceptable destinations, ``Stay`` is sugar for
+expecting the current state, ``Done`` ends or pauses the job, and
+``None``, including falling off the end of ``act()`` with no return,
+means nothing is expected: the action was self-contained and the
+next cycle observes without bias, accepting any destination.
+"""
+
+
 @dataclass(frozen=True)
 class UnknownState:
     """One episode where no state matched the observed evidence.
@@ -71,7 +124,7 @@ class UnknownState:
 
     Attributes:
         previous: Last observed state before the episode, if any.
-        expected: Expected state from the last action, if any.
+        expected: Expected destinations from the last action, if any.
         cycles: Unknown cycles in the episode so far. In a result
             summary this is the episode total; in the ``on_unknown``
             callback it is 1, the first cycle.
@@ -84,7 +137,7 @@ class UnknownState:
     """
 
     previous: str | None
-    expected: str | None
+    expected: tuple[str, ...] | None
     cycles: int
     grace_cycles: int
     evidence: ObservedEvidence

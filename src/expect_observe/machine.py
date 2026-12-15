@@ -337,7 +337,7 @@ class Machine(_MachineBase):
         self,
         world: Any,
         last: str | None = None,
-        expected: str | None = None,
+        expected: str | Iterable[str] | None = None,
         ctx: Any = None,
     ) -> str:
         """Observe the current state. The world decides.
@@ -345,13 +345,13 @@ class Machine(_MachineBase):
         Exactly one candidate confirms itself as the observed state.
         With several candidates, history breaks the tie: candidates
         reachable from ``last`` by a declared or observed transition,
-        or equal to ``last``, are kept; the expected state wins among
+        or equal to ``last``, are kept; a single expected destination wins among
         them, and a single survivor becomes the observed state.
 
         Args:
             world: The observed object passed to each ``detect()``.
             last: Last observed state, if any.
-            expected: Expected state from the last action's ``Expect``,
+            expected: Expected destinations from the last action,
                 if any.
             ctx: Context passed to Mealy detectors.
 
@@ -368,20 +368,20 @@ class Machine(_MachineBase):
         self,
         world: Any,
         last: str | None = None,
-        expected: str | None = None,
+        expected: str | Iterable[str] | None = None,
         ctx: Any = None,
     ) -> str:
         """Return the observed state, applying the uniqueness guard.
 
         This is the preferred name for :meth:`infer`, kept as an alias
-        so existing callers keep working. The expected state only
+        so existing callers keep working. The expectation only
         guides tie-breaking: the observed state is what detection
         confirms in the world.
 
         Args:
             world: The observed object passed to each ``detect()``.
             last: Last observed state, if any.
-            expected: Expected state from the last action's ``Expect``,
+            expected: Expected destinations from the last action,
                 if any.
             ctx: Context passed to Mealy detectors.
 
@@ -421,10 +421,14 @@ class Machine(_MachineBase):
         calls ``act(world, ctx)``. A reobservation that no longer
         matches aborts the action without consuming act budget, and
         the cycle restarts at once observing the new reality. An
-        ``Expect`` result names the expected state: it
-        guides the next observation and, in strict mode, must target
-        a declared transition. ``Stay`` is a stuttering step that
-        waits for the next cycle. ``Done`` ends the job, except in a
+        ``Expect`` names acceptable destinations, one or several for
+        a branch, combined with ``or`` if wished: it guides the next
+        observation and, in strict mode, every destination must be
+        declared and landing outside both the expected set and the
+        declared transitions is an ``undeclared`` anomaly. ``Stay``
+        is exact sugar for expecting the current state. ``None``,
+        including no return, expects nothing and accepts any
+        destination. ``Done`` ends the job, except in a
         ``handoff`` state, where it pauses the job: the machine
         declares the pause and the state's ``need``, and the caller
         decides the channel and the wait. Without ``on_handoff`` the

@@ -84,6 +84,10 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
   see [Evidence and context](evidence-and-context.md).
+- `Outcome`: what `act()` returns, `Expect`, `Stay`, `Done`, or
+  `None`. `Expect` takes one or more destinations and combines with
+  `|`; `Stay` is sugar for expecting the current state; `None`
+  expects nothing.
 
 ## Limits, honestly
 

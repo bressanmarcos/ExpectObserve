@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from expect_observe.types import Detection, Done, Expect, Stay
+from expect_observe.types import Detection, Done, Outcome
 
 
 class _StateDefinition:
@@ -110,7 +110,7 @@ class State(_StateDefinition):
         """
         return False
 
-    def act(self, world: Any, ctx: Any, /) -> Expect | Stay | Done:
+    def act(self, world: Any, ctx: Any, /) -> Outcome:
         """Do this state's work and name the expected outcome.
 
         The default returns ``Done()``: a final state ends the job
@@ -122,8 +122,11 @@ class State(_StateDefinition):
             ctx: Context shared with detectors and actions.
 
         Returns:
-            ``Expect(target)`` naming the expected state, ``Stay()``
-            to remain for another cycle, or ``Done()`` to end the job.
+            ``Expect(...)`` naming acceptable destinations,
+            ``Stay()`` as sugar for expecting this state, ``Done()``
+            to end or pause the job, or ``None``, including no
+            return at all, when the action is self-contained and
+            nothing is expected.
         """
         return Done()
 
@@ -154,7 +157,7 @@ class AsyncState(_StateDefinition):
         """
         return False
 
-    async def act(self, world: Any, ctx: Any, /) -> Expect | Stay | Done:
+    async def act(self, world: Any, ctx: Any, /) -> Outcome:
         """Do this state's work and name the expected outcome.
 
         The contract mirrors :meth:`State.act`. The default returns
@@ -165,8 +168,11 @@ class AsyncState(_StateDefinition):
             ctx: Context shared with detectors and actions.
 
         Returns:
-            ``Expect(target)`` naming the expected state, ``Stay()``
-            to remain for another cycle, or ``Done()`` to end the job.
+            ``Expect(...)`` naming acceptable destinations,
+            ``Stay()`` as sugar for expecting this state, ``Done()``
+            to end or pause the job, or ``None``, including no
+            return at all, when the action is self-contained and
+            nothing is expected.
         """
         return Done()
 

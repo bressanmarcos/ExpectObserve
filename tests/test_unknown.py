@@ -66,7 +66,7 @@ def test_within_grace_warns_once_and_resumes(caplog) -> None:
     assert len(result.unknown_episodes) == 1
     episode = result.unknown_episodes[0]
     assert episode.previous == "login"
-    assert episode.expected == "hub"
+    assert episode.expected == ("hub",)
     assert episode.cycles == 2
     assert episode.grace_cycles == 3
     assert episode.evidence == {
