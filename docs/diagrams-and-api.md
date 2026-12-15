@@ -80,6 +80,12 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
   `on_unknown`.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
   `timeout`, `act_budget`, `max_cycles`, plus `detail`.
+- `Runtime`: frozen snapshot of the running cycle, read inside
+  `detect()` and `act()` through `get_runtime()`: `state`,
+  `previous`, `expected`, `cycle`, `acts_in_state`,
+  `seconds_in_state`. See
+  [Evidence and context](evidence-and-context.md).
+- `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,

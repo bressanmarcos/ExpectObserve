@@ -38,6 +38,17 @@ class MachineAlreadyRan(RuntimeError):
     """
 
 
+class NoActiveRun(RuntimeError):
+    """``get_runtime()`` was called outside a machine run.
+
+    The runtime snapshot describes one cycle of one job, and exists
+    only while a state's ``detect()`` or ``act()`` is running inside
+    that job. Outside it there is no current state, previous state,
+    or cycle to report, so the call refuses instead of inventing
+    one.
+    """
+
+
 class ResumeNotAllowed(RuntimeError):
     """A machine was asked to resume without a handoff pause.
 

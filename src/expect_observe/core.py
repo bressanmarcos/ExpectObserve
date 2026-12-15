@@ -8,6 +8,7 @@ from typing import Any
 
 from expect_observe import diagrams
 from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
+from expect_observe.runtime import Runtime
 from expect_observe.state import _StateDefinition
 from expect_observe.store import _Store
 from expect_observe.types import (
@@ -42,8 +43,11 @@ class _RunState:
     """
 
     last: str | None = None
+    previous: str | None = None
     expected: tuple[str, ...] | None = None
     expected_from: str | None = None
+    cycle_expected: tuple[str, ...] = ()
+    entered_at: float | None = None
     deadline: float | None = None
     acts: dict[str, int] = field(default_factory=dict)
     cycles: int = 0
@@ -309,21 +313,63 @@ class _Core:
         # The world left the previous state for an unmodeled moment,
         # so re-entering any state starts its clock and budget fresh.
         run.entered = False
+        run.entered_at = None
         run.deadline = None
         run.acts = {}
 
+    def runtime_snapshot(
+        self,
+        run: _RunState,
+        state: str,
+        expected: tuple[str, ...] | None = None,
+    ) -> Runtime:
+        """Portrait of this cycle for ``state`` to read, never write.
+
+        In ``detect()`` the state is a candidate: one different from
+        the last observed state reads zero stay counters and that
+        state as ``previous``, the one it would interrupt, while
+        the state already being stayed in reads its real counters.
+        In ``act()`` the state is the observed one, entered at the
+        recorded transition, with the expectation that was active
+        entering the cycle.
+        """
+        in_state = run.entered and run.last == state
+        if in_state:
+            previous = run.previous
+            acts = run.acts.get(state, 0)
+            seconds = (
+                max(0.0, time.time() - run.entered_at)
+                if run.entered_at is not None
+                else 0.0
+            )
+        else:
+            previous = run.last if run.last != state else run.previous
+            acts = 0
+            seconds = 0.0
+        return Runtime(
+            state=state,
+            previous=previous,
+            expected=run.expected or () if expected is None else expected,
+            cycle=run.cycles,
+            acts_in_state=acts,
+            seconds_in_state=seconds,
+        )
+
     def observe_decision(self, run: _RunState, current: str) -> None:
         """Record entering ``current``: transition, clock, budget."""
+        run.cycle_expected = run.expected or ()
         run.expected = None
         run.expected_from = None
         if current == run.last and run.entered:
             return
         if run.last is not None and current != run.last:
             self._store.record(run.last, current, self.states)
+            run.previous = run.last
         run.last = current
         run.entered = True
+        run.entered_at = time.time()
         timeout = self.states[current].timeout
-        run.deadline = None if timeout is None else time.time() + timeout
+        run.deadline = None if timeout is None else run.entered_at + timeout
         # The budget bounds one continuous stay in a state, so an
         # observed transition, and a resume, start a fresh count. A
         # perpetual machine cycling between states is bounded per
@@ -427,8 +473,10 @@ class _Core:
     def handoff_resolved(self, run: _RunState) -> None:
         """Reset budget and clock after an inline handoff resolution."""
         run.entered = False
+        run.entered_at = None
         run.expected = None
         run.expected_from = None
+        run.cycle_expected = ()
         run.deadline = None
         run.acts = {}
 
