@@ -1,0 +1,49 @@
+"""Named failures a machine can raise instead of guessing."""
+
+
+class Anomaly(Exception):
+    """Observation or execution could not close deterministically.
+
+    Attributes:
+        kind: Machine-readable category, such as ``"unknown"``,
+            ``"ambiguous"``, ``"timeout"``, ``"act_budget"``,
+            ``"undeclared"``, or ``"max_cycles"``.
+        detail: Human-readable context for the failure.
+    """
+
+    def __init__(self, kind: str, detail: str) -> None:
+        """Create an anomaly.
+
+        Args:
+            kind: Machine-readable category.
+            detail: Human-readable context.
+        """
+        super().__init__(f"{kind}: {detail}")
+        self.kind = kind
+        self.detail = detail
+
+
+class MachineAlreadyRan(RuntimeError):
+    """A machine was asked to run a second time.
+
+    A machine carries one job: its state instances carry per-job
+    fields, and reusing them for another job would smuggle stale state
+    into it. Build a fresh machine for another job, typically by
+    calling the builder function that assembled this one again. The
+    refusal also applies while the job is paused at a handoff: that
+    pause continues through :meth:`Machine.resume` or
+    :meth:`AsyncMachine.resume`, never a second
+    ``run()``. Observed transitions learned by earlier jobs survive
+    recreation through the ``store`` file, when one is configured.
+    """
+
+
+class ResumeNotAllowed(RuntimeError):
+    """A machine was asked to resume without a handoff pause.
+
+    ``resume()`` continues a job paused at a handoff state, and only
+    that. Before any run, after a final state, after ``Done()`` in a
+    state that is not a handoff, after an anomaly, and after a stop
+    request, the job is over or never started: build a fresh machine
+    through the builder for another job.
+    """

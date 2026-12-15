@@ -1,0 +1,243 @@
+"""Diagram rendering from declared and observed transitions.
+
+Mermaid, DOT, and a dependency-free SVG, all deterministic and
+built from the same edge sets: declared transitions solid, observed
+undeclared ones dashed, unknown episodes as a dashed node.
+"""
+
+from html import escape
+
+from expect_observe.state import _StateDefinition
+from expect_observe.store import _Store
+from expect_observe.types import ObservedEntry
+
+
+def edges(
+    states: dict[str, _StateDefinition],
+    observed: dict[tuple[str, str], ObservedEntry],
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Return declared and dynamic edges.
+
+    Returns:
+        A pair of edge sets: declared transitions, and observed
+        transitions that were never declared.
+    """
+    static = {(s.name, t) for s in states.values() for t in s.transitions}
+    dynamic = {k for k, v in observed.items() if v.get("dynamic")}
+    return static, dynamic
+
+
+def to_mermaid(
+    name: str,
+    states: dict[str, _StateDefinition],
+    observed: dict[tuple[str, str], ObservedEntry],
+    store: _Store,
+) -> str:
+    """Render the machine as a Mermaid ``stateDiagram-v2``.
+
+    Declared edges carry their labels, dynamic edges are annotated
+    with their observed count, state labels and checks become
+    aliases and notes, and final states point to ``[*]``.
+
+    Returns:
+        The diagram source.
+    """
+    static, dynamic = edges(states, observed)
+    lines = ["stateDiagram-v2"]
+    for s in states.values():
+        if s.label:
+            lines.append(f'    state "{s.label}" as {s.name}')
+        for check in s.checks:
+            lines.append(f"    note right of {s.name}: {check}")
+    for src, dst in sorted(static):
+        label = states[src].transitions.get(dst)
+        suffix = f" : {label}" if label else ""
+        lines.append(f"    {src} --> {dst}{suffix}")
+    for src, dst in sorted(dynamic - static):
+        n = observed[(src, dst)]["count"]
+        lines.append(f"    {src} --> {dst} : dynamic x{n}")
+    if store.unknown_episodes:
+        lines.append('    state "Unknown (observed)" as unknown_observed')
+        for src in sorted(store.unknown_previous(states)):
+            lines.append(f"    {src} -.-> unknown_observed : unknown")
+    for s in states.values():
+        if s.final:
+            lines.append(f"    {s.name} --> [*]")
+    return "\n".join(lines)
+
+
+def to_dot(
+    name: str,
+    states: dict[str, _StateDefinition],
+    observed: dict[tuple[str, str], ObservedEntry],
+    store: _Store,
+) -> str:
+    """Render the machine as a Graphviz DOT digraph.
+
+    Final states are double circles and dynamic edges are dashed.
+
+    Returns:
+        The diagram source.
+    """
+    static, dynamic = edges(states, observed)
+    lines = [f'digraph "{name}" {{', "    rankdir=LR;"]
+    for s in states.values():
+        shape = "doublecircle" if s.final else "circle"
+        lines.append(f"    {s.name} [shape={shape}];")
+    for src, dst in sorted(static):
+        lines.append(f"    {src} -> {dst};")
+    for src, dst in sorted(dynamic - static):
+        lines.append(f'    {src} -> {dst} [style=dashed, label="dynamic"];')
+    if store.unknown_episodes:
+        lines.append(
+            "    unknown_observed [shape=circle, style=dashed, "
+            'label="unknown (observed)"];'
+        )
+        for src in sorted(store.unknown_previous(states)):
+            lines.append(
+                f'    {src} -> unknown_observed [style=dashed, label="unknown"];'
+            )
+    lines.append("}")
+    return "\n".join(lines)
+
+
+def to_svg(
+    name: str,
+    states: dict[str, _StateDefinition],
+    observed: dict[tuple[str, str], ObservedEntry],
+    store: _Store,
+) -> str:
+    """Render the machine as a standalone SVG, no dependencies.
+
+    Layout is deterministic: breadth-first layers starting from
+    states with no incoming edge. Declared edges are solid, dynamic
+    edges dashed with their observed count, and final states get a
+    double border.
+
+    Returns:
+        The SVG document.
+    """
+    static, dynamic = edges(states, observed)
+    layers = _layers(states, static | dynamic)
+    pos: dict[str, tuple[int, int]] = {}
+    for depth, names in enumerate(layers):
+        for i, name in enumerate(names):
+            pos[name] = (110 + depth * 210, 90 + i * 110)
+    width = 110 + len(layers) * 210
+    if store.unknown_episodes:
+        pos["unknown_observed"] = (width - 100, 90)
+        width += 210
+    height = 90 + max(len(layer) for layer in layers) * 110
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'viewBox="0 0 {width} {height}" font-family="sans-serif">',
+        '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" '
+        'refY="5" markerWidth="7" markerHeight="7" '
+        'orient="auto-start-reverse">'
+        '<path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker></defs>',
+        f'<text x="30" y="36" font-size="20" font-weight="bold">{escape(name)}</text>',
+    ]
+    for src, dst in sorted(static):
+        out.append(_svg_edge(pos, src, dst, label=states[src].transitions.get(dst)))
+    for src, dst in sorted(dynamic - static):
+        n = observed[(src, dst)]["count"]
+        out.append(_svg_edge(pos, src, dst, dashed=True, label=f"dynamic x{n}"))
+    if store.unknown_episodes:
+        for src in sorted(store.unknown_previous(states)):
+            if src in pos:
+                out.append(
+                    _svg_edge(
+                        pos,
+                        src,
+                        "unknown_observed",
+                        dashed=True,
+                        label="unknown",
+                    )
+                )
+        x, y = pos["unknown_observed"]
+        out.append(
+            f'<rect x="{x - 85}" y="{y - 24}" width="170" '
+            f'height="48" rx="14" fill="#fff8e1" stroke="#ef6c00" '
+            f'stroke-width="2" stroke-dasharray="6,4"/>'
+        )
+        out.append(
+            f'<text x="{x}" y="{y + 5}" font-size="14" '
+            f'text-anchor="middle">Unknown (observed)</text>'
+        )
+    for name, s in states.items():
+        x, y = pos[name]
+        w = max(120, len(name) * 9 + 24)
+        fill = "#e8f5e9" if s.final else "#e3f2fd"
+        stroke = "#2e7d32" if s.final else "#1565c0"
+        out.append(
+            f'<rect x="{x - w // 2}" y="{y - 24}" width="{w}" '
+            f'height="48" rx="14" fill="{fill}" '
+            f'stroke="{stroke}" stroke-width="2"/>'
+        )
+        if s.final:
+            out.append(
+                f'<rect x="{x - w // 2 + 5}" y="{y - 19}" '
+                f'width="{w - 10}" height="38" rx="10" '
+                f'fill="none" stroke="{stroke}"/>'
+            )
+        out.append(
+            f'<text x="{x}" y="{y + 5}" font-size="14" '
+            f'text-anchor="middle">{escape(s.label or name)}</text>'
+        )
+        for i, check in enumerate(s.checks):
+            out.append(
+                f'<text x="{x}" y="{y + 42 + i * 15}" '
+                f'font-size="10" text-anchor="middle" '
+                f'fill="#666">✓ {escape(check)}</text>'
+            )
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def _layers(
+    states: dict[str, _StateDefinition], edges: set[tuple[str, str]]
+) -> list[list[str]]:
+    """Group states into breadth-first layers for the SVG layout."""
+    incoming = {t for _, t in edges}
+    roots = [n for n in states if n not in incoming] or [next(iter(states))]
+    depth = dict.fromkeys(roots, 0)
+    queue = list(roots)
+    while queue:
+        cur = queue.pop(0)
+        for src, dst in edges:
+            if src == cur and dst not in depth:
+                depth[dst] = depth[cur] + 1
+                queue.append(dst)
+    for name in states:
+        depth.setdefault(name, max(depth.values(), default=0) + 1)
+    layers: list[list[str]] = []
+    for name, d in depth.items():
+        while len(layers) <= d:
+            layers.append([])
+        layers[d].append(name)
+    return layers
+
+
+def _svg_edge(
+    pos: dict[str, tuple[int, int]],
+    src: str,
+    dst: str,
+    dashed: bool = False,
+    label: str | None = None,
+) -> str:
+    """Render one SVG edge between two positioned states."""
+    x1, y1 = pos[src]
+    x2, y2 = pos[dst]
+    dash = ' stroke-dasharray="6,4"' if dashed else ""
+    line = (
+        f'<line x1="{x1 + 60}" y1="{y1}" x2="{x2 - 65}" y2="{y2}" '
+        f'stroke="#555" stroke-width="1.6"{dash} '
+        f'marker-end="url(#arr)"/>'
+    )
+    if label:
+        line += (
+            f'<text x="{(x1 + x2) // 2}" y="{(y1 + y2) // 2 - 6}" '
+            f'font-size="11" text-anchor="middle" '
+            f'fill="#555">{escape(label)}</text>'
+        )
+    return line
