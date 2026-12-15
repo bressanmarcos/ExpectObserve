@@ -160,8 +160,12 @@ class _MachineBase:
         """Return declared and dynamic edges.
 
         Returns:
-            A pair of edge sets: declared transitions, and observed
-            transitions that were never declared.
+            A pair of edge sets: declared transitions between real
+            states, and observed transitions that were never
+            declared. A ``"*"`` wildcard is generic permission, not
+            a destination, so it appears in neither set and never
+            expands into an edge per state; diagrams draw it once
+            against an "any state" node.
         """
         return self._core.edges()
 
@@ -454,8 +458,11 @@ class Machine(_MachineBase):
         ``Expect`` names acceptable destinations, one or several for
         a branch, combined with ``or`` if wished: it guides the next
         observation and, in strict mode, every destination must be
-        declared and landing outside both the expected set and the
-        declared transitions is an ``undeclared`` anomaly. ``Stay``
+        declared, by name or by a ``"*"`` wildcard transition
+        permitting any valid state, and landing outside both the
+        expected set and the declared transitions is an
+        ``undeclared`` anomaly. The wildcard never validates an
+        invented name. ``Stay``
         is exact sugar for expecting the current state. ``None``,
         including no return, expects nothing and accepts any
         destination. ``Done`` ends the job, except in a

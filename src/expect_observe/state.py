@@ -6,6 +6,33 @@ from typing import Any
 
 from expect_observe.types import Detection, Done, Outcome
 
+WILDCARD = "*"
+"""Transition key permitting every valid destination state."""
+
+
+def transition_allows(state: "_StateDefinition", target: str) -> bool:
+    """Report whether ``state`` declares permission to reach ``target``.
+
+    A named transition permits that destination. The ``"*"``
+    transition permits every destination that exists in the machine:
+    generic permission, as a popup returning to whichever state it
+    interrupted needs. It does not make an unknown name valid.
+    """
+    return target in state.transitions or WILDCARD in state.transitions
+
+
+def transition_label(state: "_StateDefinition", target: str) -> str | None:
+    """Return the diagram label declared for one real destination.
+
+    A named transition wins over the wildcard, including when its
+    label is empty. The wildcard label belongs to the generic
+    permission itself, drawn once, not copied onto every destination
+    it permits.
+    """
+    if target in state.transitions:
+        return state.transitions[target] or None
+    return None
+
 
 class _StateDefinition:
     """Shared definition of one state, sync or async.
@@ -25,7 +52,10 @@ class _StateDefinition:
         checks: Labels of the conditions ``detect()`` tests, in order,
             drawn in diagrams.
         transitions: Declared transitions, mapping target state name
-            to diagram label. The label may be empty.
+            to diagram label. The label may be empty. The key
+            ``"*"`` is generic permission to reach any valid state,
+            for an interruptor such as a popup; a named target beside
+            it keeps its own label, which wins in diagrams.
         timeout: Seconds allowed in this state before an anomaly, or
             ``None`` for no time limit, as a resting state in a
             perpetual machine needs.

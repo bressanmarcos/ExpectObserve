@@ -9,8 +9,11 @@ Mode = Literal["lenient", "strict"]
 Lenient records them as dynamic transitions and follows reality.
 Strict raises ``undeclared`` when an expectation names one, or when
 observation after ``Expect`` or ``Stay`` lands outside both the
-expected set and the declared transitions. After ``None`` nothing
-was expected, so any destination is accepted in either mode.
+expected set and the declared transitions. A ``"*"`` transition
+declares generic permission to reach any valid state, so strict
+accepts every destination it covers while still rejecting an
+expected name that is not a state in the machine. After ``None``
+nothing was expected, so any destination is accepted in either mode.
 """
 
 ObservedEntry = dict[str, Any]
@@ -46,8 +49,11 @@ class Expect:
     the expectation. The ``or`` operator combines expectations, so
     ``Expect("inbox") | Expect("error")`` is the same value. The set
     guides tie-breaking when several states match, and in strict mode
-    every destination must be declared, apart from the current state
-    itself. Expectation is not a promise of arrival: staying put, or
+    every destination must be declared, by name or by the ``"*"``
+    wildcard permitting any valid state, apart from the current state
+    itself. The wildcard is permission; this expectation is intent,
+    and a name that is not a state in the machine is still rejected.
+    Expectation is not a promise of arrival: staying put, or
     landing on another declared transition, is accepted; timeout and
     act budget are what charge for waiting.
 

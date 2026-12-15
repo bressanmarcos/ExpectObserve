@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `get_runtime()`: a frozen snapshot of the running cycle that a
+  state can read inside `detect()` and `act()`.
+- Wildcard transitions: `transitions = {"*": "close"}` declares
+  generic permission to reach any valid state in strict mode, while
+  `Expect` keeps naming the intended destination.
+
 ## [0.1.0]
 
 First public release.

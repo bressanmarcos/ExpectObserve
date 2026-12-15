@@ -9,7 +9,7 @@ from typing import Any
 from expect_observe import diagrams
 from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
 from expect_observe.runtime import Runtime
-from expect_observe.state import _StateDefinition
+from expect_observe.state import WILDCARD, _StateDefinition, transition_allows
 from expect_observe.store import _Store
 from expect_observe.types import (
     Detection,
@@ -208,7 +208,14 @@ class _Core:
             return cands[0]
         reachable: set[str] = set()
         if last in self.states:
-            reachable |= set(self.states[last].transitions)
+            transitions = self.states[last].transitions
+            if WILDCARD in transitions:
+                # Generic permission reaches every valid state, so
+                # no candidate is narrowed away for lacking a named
+                # edge. Expectation still breaks the tie.
+                reachable |= set(self.states)
+            else:
+                reachable |= set(transitions)
             reachable |= {t for (f, t) in self._store.observed if f == last}
             reachable.add(last)
         narrowed = [c for c in cands if c in reachable]
@@ -259,11 +266,13 @@ class _Core:
 
         After ``Expect`` or ``Stay``, landing outside both the
         expected set and the origin state's declared transitions is
-        ``undeclared``. Staying put and declared branches are
-        accepted even when the expectation is not confirmed. After
-        ``None`` there is no expectation, so any destination is
-        accepted. Lenient mode records dynamic transitions and
-        follows reality, so it never raises here.
+        ``undeclared``. A wildcard transition declares generic
+        permission, so any valid destination it covers is accepted.
+        Staying put and declared branches are accepted even when the
+        expectation is not confirmed. After ``None`` there is no
+        expectation, so any destination is accepted. Lenient mode
+        records dynamic transitions and follows reality, so it never
+        raises here.
         """
         if self.mode != "strict" or run.expected is None:
             return
@@ -272,7 +281,7 @@ class _Core:
             return
         if current in run.expected:
             return
-        if current in self.states[origin].transitions:
+        if transition_allows(self.states[origin], current):
             return
         raise Anomaly(
             "undeclared",
@@ -445,7 +454,14 @@ class _Core:
         if isinstance(result, Expect):
             if self.mode == "strict":
                 for target in result.targets:
-                    if target != current and target not in state.transitions:
+                    if target not in self.states:
+                        # The wildcard permits any valid destination,
+                        # never an invented name.
+                        raise Anomaly(
+                            "undeclared",
+                            f"{current} -> {target} is not a state in this machine",
+                        )
+                    if target != current and not transition_allows(state, target):
                         raise Anomaly(
                             "undeclared",
                             f"{current} -> {target} is not declared",

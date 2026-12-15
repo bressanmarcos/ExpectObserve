@@ -153,7 +153,7 @@ class Login(State):
 
 class Banner(State):
     name = "banner"
-    transitions = {"login": "close"}
+    transitions = {"*": "close"}
 
     def detect(self, page):
         return page["banner"]
@@ -173,10 +173,23 @@ class Inbox(State):
         return page["screen"] == "inbox"
 
 
-machine = Machine("popup", states=[Login(), Banner(), Inbox()])
+machine = Machine("popup", states=[Login(), Banner(), Inbox()], mode="strict")
 page = {"screen": "login", "banner": False, "banner_shown": False}
 print(machine.run(page, ctx={}, poll=0).state)
 ```
+
+The banner declares `transitions = {"*": "close"}`: generic
+permission to reach any valid state, because a popup can interrupt
+a screen nobody listed. Permission is not intent. `Expect` still
+names where this closing aims, `runtime.previous`, and that name
+guides tie-breaking on the next observation. In strict mode the
+wildcard accepts the intention and the observed destination, while
+an expected name that is not a state in the machine still raises
+`undeclared`: `"*"` permits any valid destination, never an
+invented one. A named transition can sit beside the wildcard, and
+its label wins for that destination in diagrams, where the wildcard
+itself draws once against an "any state" node instead of an edge to
+every state.
 
 The snapshot is a portrait, not the machine: read-only, one per
 cycle, and gone when the call returns. Its fields:
