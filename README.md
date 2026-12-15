@@ -2,11 +2,9 @@
 
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-<!-- Enable when the repository is public and the package is on PyPI:
 [![CI](https://github.com/bressanmarcos/ExpectObserve/actions/workflows/ci.yml/badge.svg)](https://github.com/bressanmarcos/ExpectObserve/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/expect-observe)](https://pypi.org/project/expect-observe/)
 [![Downloads](https://img.shields.io/pypi/dm/expect-observe)](https://pypi.org/project/expect-observe/)
--->
 
 <img src="docs/banner.png" alt="ExpectObserve" width="560">
 
