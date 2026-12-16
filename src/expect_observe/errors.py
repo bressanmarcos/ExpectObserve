@@ -1,5 +1,7 @@
 """Named failures a machine can raise instead of guessing."""
 
+from expect_observe.types import NearMiss
+
 
 class Anomaly(Exception):
     """Observation or execution could not close deterministically.
@@ -9,18 +11,31 @@ class Anomaly(Exception):
             ``"ambiguous"``, ``"timeout"``, ``"act_budget"``,
             ``"undeclared"``, or ``"max_cycles"``.
         detail: Human-readable context for the failure.
+        near_misses: States that almost matched the observation,
+            fewest missing checks first. Carried by the observation
+            anomalies, ``"unknown"`` and ``"ambiguous"``, computed
+            from the evidence under the machine's
+            ``near_miss_max_missing``; empty for the other kinds
+            and when nothing came close.
     """
 
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(
+        self,
+        kind: str,
+        detail: str,
+        near_misses: tuple[NearMiss, ...] = (),
+    ) -> None:
         """Create an anomaly.
 
         Args:
             kind: Machine-readable category.
             detail: Human-readable context.
+            near_misses: States that almost matched, if any.
         """
         super().__init__(f"{kind}: {detail}")
         self.kind = kind
         self.detail = detail
+        self.near_misses = near_misses
 
 
 class MachineAlreadyRan(RuntimeError):

@@ -161,6 +161,31 @@ class UnknownState:
 
 
 @dataclass(frozen=True)
+class NearMiss:
+    """A state that almost matched one observation.
+
+    At least one of its named checks held and at most
+    ``near_miss_max_missing`` failed, so the state has a real
+    relation to the observed evidence and the gap is nameable:
+    a wrong guard, a changed world, or a signal that has not
+    arrived yet, each asking for a different fix. A detector
+    returning a plain boolean never appears here: normalized to
+    one check, a false result held nothing. Observation anomalies
+    carry these in :attr:`Anomaly.near_misses`, fewest missing
+    first, declaration order breaking ties, so the summary reads
+    without scanning the raw evidence of every state.
+
+    Attributes:
+        state: Name of the state that almost matched.
+        missing: Labels of its checks that did not hold, in the
+            order the detector returned them.
+    """
+
+    state: StateName
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Finished:
     """The job ended in ``state``. There is nothing to resume.
 

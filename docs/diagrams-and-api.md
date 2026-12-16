@@ -65,7 +65,7 @@ each `transitions` value labels its edge.
 
 | Signature | Purpose |
 | --- | --- |
-| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True)` | Build and validate. |
+| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
 | `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None)` | Run one job. Returns `Finished` or `Paused`. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
@@ -76,7 +76,7 @@ each `transitions` value labels its edge.
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
-`states`, `observed`, `evidence`. `Mode` is `"lenient"` or
+`near_miss_max_missing`, `states`, `observed`, `evidence`. `Mode` is `"lenient"` or
 `"strict"`.
 
 ## Results and failures
@@ -86,7 +86,12 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 - `UnknownState`: one transient unknown episode, declared through
   `on_unknown`.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
-  `timeout`, `act_budget`, `max_cycles`, plus `detail`.
+  `timeout`, `act_budget`, `max_cycles`, plus `detail` and
+  `near_misses`.
+- `NearMiss(state, missing)`: a state that almost matched an
+  observation, named on `unknown` and `ambiguous` anomalies when
+  at least one check held and at most `near_miss_max_missing`
+  failed. See [When nothing matches](unknown-and-guards.md).
 - `Runtime`: frozen snapshot of the running cycle, read inside
   `detect()` and `act()` through `get_runtime()`: `state`,
   `previous`, `expected`, `cycle`, `acts_in_state`,

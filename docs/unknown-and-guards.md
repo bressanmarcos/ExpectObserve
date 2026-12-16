@@ -70,6 +70,62 @@ Divergence is named, never guessed:
 
 `Anomaly` carries `kind` and `detail`, evidence included.
 
+## Near misses
+
+An `unknown` anomaly also names the states that almost matched,
+so the diagnosis does not start by scanning the raw evidence of
+every state:
+
+```python
+from expect_observe import Anomaly, Expect, Machine, State
+
+
+class LoginForm(State):
+    name = "login_form"
+    transitions = {"inbox": "submitted"}
+
+    def detect(self, world):
+        return {
+            "email_visible": world["email"],
+            "submit_visible": world["submit"],
+        }
+
+    def act(self, world, ctx):
+        return Expect("inbox")
+
+
+class Inbox(State):
+    name = "inbox"
+    final = True
+
+    def detect(self, world):
+        return {"list_visible": world["inbox"]}
+
+
+machine = Machine("mail", states=[LoginForm(), Inbox()], unknown_grace_cycles=0)
+try:
+    machine.run({"email": True, "submit": False, "inbox": False}, ctx={}, poll=0)
+except Anomaly as anomaly:
+    print(anomaly.kind, anomaly.near_misses)
+```
+
+The form held one check and failed one, so it is named with the
+label that did not hold: `login_form` is missing
+`submit_visible`. That one line separates a wrong guard from a
+changed world from a signal that has not arrived yet, and each
+asks for a different fix. A log line or a regression assert can
+carry the summary instead of the whole evidence mapping.
+
+- A near miss held at least one named check. Nothing held is no
+  relation to the observed reality, and a plain boolean detector,
+  normalized to one check, is never near.
+- `near_miss_max_missing` sets the sensitivity: the most failed
+  checks a named state may carry. Default 1, raise it for more
+  context, zero turns the summary off.
+- `ambiguous` anomalies carry near misses too, for the states
+  beside the tie. Other kinds carry an empty tuple.
+- Fewest missing first, declaration order breaking ties.
+
 ## Guards
 
 Every guard is explicit, and each turns off by name:
@@ -78,6 +134,8 @@ Every guard is explicit, and each turns off by name:
 - `max_acts_per_state`, default 20, `None` off.
 - `max_cycles` on `run()`, default 1000, `None` off.
 - `unknown_grace_cycles`, default 3, zero off.
+- `near_miss_max_missing`, default 1, zero off. Not a guard: it
+  only sizes the near-miss summary on observation anomalies.
 
 ## Declared and dynamic transitions
 

@@ -24,6 +24,7 @@ from expect_observe.types import (
     Expect,
     Finished,
     Mode,
+    NearMiss,
     ObservedEntry,
     ObservedEvidence,
     Outcome,
@@ -128,10 +129,16 @@ class _Core:
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
+        near_miss_max_missing: int = 1,
     ) -> None:
         """Create the core, validating the definition as machines do."""
         validate_machine_args(
-            name, mode, max_acts_per_state, unknown_grace_cycles, reobserve_before_act
+            name,
+            mode,
+            max_acts_per_state,
+            unknown_grace_cycles,
+            reobserve_before_act,
+            near_miss_max_missing,
         )
         self.name = name
         self.mode = mode
@@ -140,6 +147,7 @@ class _Core:
         self.perpetual = perpetual
         self.unknown_grace_cycles = unknown_grace_cycles
         self.reobserve_before_act = reobserve_before_act
+        self.near_miss_max_missing = near_miss_max_missing
         self._state_type = state_type
         self._state_kind = state_kind
         self.states = validate_states(
@@ -223,6 +231,26 @@ class _Core:
         self.evidence[name] = evidence
         return bool(evidence) and all(evidence.values())
 
+    def near_misses(self) -> tuple[NearMiss, ...]:
+        """Summarize states that almost matched the last evidence.
+
+        A state qualifies when at least one named check held and
+        between one and ``near_miss_max_missing`` checks failed.
+        Zero held is no relation to the observed reality, and a
+        plain boolean detector, normalized to one check, never
+        qualifies. Fewest missing first, declaration order
+        breaking ties, so the closest state reads first.
+        """
+        if self.near_miss_max_missing == 0:
+            return ()
+        found = []
+        for name, checks in self.evidence.items():
+            missing = tuple(label for label, held in checks.items() if not held)
+            if 1 <= len(missing) <= self.near_miss_max_missing and any(checks.values()):
+                found.append(NearMiss(state=name, missing=missing))
+        found.sort(key=lambda near: len(near.missing))
+        return tuple(found)
+
     def reobserve_enabled(self, current: StateName) -> bool:
         """Report whether ``current`` reobserves before acting.
 
@@ -252,7 +280,9 @@ class _Core:
         not say which branch the world took.
         """
         if not cands:
-            raise Anomaly("unknown", "no detect() matched")
+            raise Anomaly(
+                "unknown", "no detect() matched", near_misses=self.near_misses()
+            )
         if len(cands) == 1:
             return cands[0]
         top = max(self.states[c].priority for c in cands)
@@ -278,7 +308,11 @@ class _Core:
             return favored[0]
         if len(narrowed) == 1:
             return narrowed[0]
-        raise Anomaly("ambiguous", f"candidates={cands} last={last}")
+        raise Anomaly(
+            "ambiguous",
+            f"candidates={cands} last={last}",
+            near_misses=self.near_misses(),
+        )
 
     def observation(
         self, run: _RunState, cands: list[StateName]
@@ -313,7 +347,7 @@ class _Core:
             run.unknown_episode = unknown
         if run.unknown_cycles > self.unknown_grace_cycles:
             self._close_unknown_episode(run)
-            raise Anomaly("unknown", unknown.message)
+            raise Anomaly("unknown", unknown.message, near_misses=self.near_misses())
         return unknown
 
     def _validate_observed(self, run: _RunState, current: StateName) -> None:
