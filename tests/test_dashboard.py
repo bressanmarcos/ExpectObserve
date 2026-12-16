@@ -257,6 +257,8 @@ def test_server_serves_page_and_assets() -> None:
         assert "clamp(15rem, 42vh, 30rem)" in style
         assert ".graph-legend" in style
         assert ".evidence-groups" in style
+        assert "flex-wrap: wrap" in style
+        assert "justify-content: center" in style
         assert ".evidence-group.observed" in style
         assert ".detector-time" in style
         with urllib.request.urlopen(
