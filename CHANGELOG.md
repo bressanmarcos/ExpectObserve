@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0]
+
 - Near misses on observation anomalies: `unknown` and
   `ambiguous` carry `Anomaly.near_misses`, frozen `NearMiss`
   values naming each state that held at least one check and

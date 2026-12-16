@@ -21,4 +21,4 @@ body:
     id: versions
     attributes:
       label: Versions
-      placeholder: expect-observe 0.3.0, Python 3.12
+      placeholder: expect-observe 0.4.0, Python 3.12
