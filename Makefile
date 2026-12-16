@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: sync check test lint format typecheck examples build
+.PHONY: sync check test lint format typecheck examples
 
 sync:
 	$(UV) sync
@@ -30,6 +30,3 @@ examples:
 	$(UV) run python examples/robot_supervisor.py
 	$(UV) run python examples/state_dependencies.py
 	$(UV) run python examples/async_login.py
-
-build:
-	$(UV) build --all-packages

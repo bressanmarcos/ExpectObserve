@@ -178,9 +178,6 @@ pip install expect-observe
 Or with uv: `uv add expect-observe`
 
 Distribution: `expect-observe`. Import package: `expect_observe`.
-The dashboard is a separate distribution,
-`expect-observe-dashboard`, so the base install stays small:
-`pip install "expect-observe[dashboard]"` brings both.
 
 ## Learn
 
@@ -190,8 +187,7 @@ Read in order. Each page teaches one thing, example first:
    `act`, `Expect`, `Stay`, `Done`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
-   watching each observation
-   with `on_observe`, observing every cycle with `on_cycle`.
+   observing every cycle with `on_cycle`.
 3. [Browser automation](docs/browser-automation.md): the Playwright
    and Selenium shape, confirmed actions, unexpected branches.
 4. [Pause for a human](docs/handoff.md): handoff, `Paused`,
@@ -200,10 +196,7 @@ Read in order. Each page teaches one thing, example first:
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
    that rest, and the async twin.
-7. [Watch a machine run](docs/dashboard.md): a local page listing
-   executions, the graph with the observed state lit, and the
-   current cycle.
-8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
+7. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 
 ## Examples
@@ -235,7 +228,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The dashboard vendors
-[Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
-under its MIT license, included beside the vendored file in
-`packages/dashboard/src/expect_observe_dashboard/assets/`.
+MIT, see [LICENSE](LICENSE).

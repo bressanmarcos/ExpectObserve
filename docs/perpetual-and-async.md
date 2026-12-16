@@ -90,10 +90,9 @@ asyncio.run(main())
   logical instant.
 - Sync and async states never mix in one machine. The machine
   refuses the mix at build time.
-- `on_handoff`, `on_unknown`, `on_cycle`, and `on_observe` follow
-  the machine:
+- `on_handoff`, `on_unknown`, and `on_cycle` follow the machine:
   async callbacks for `AsyncMachine`, plain ones for `Machine`.
 
 Full example: [async_login.py](../examples/async_login.py).
 
-Next: [Watch a machine run](dashboard.md).
+Next: [Diagrams and API](diagrams-and-api.md).

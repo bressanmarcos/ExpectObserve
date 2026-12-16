@@ -17,15 +17,8 @@ uv run pytest
 ```
 
 `uv sync` creates the virtual environment and installs the dev group:
-pytest, ruff, and ty. The repository is a uv workspace with two
-distributions: the core, `expect-observe`, at the root, and the
-dashboard, `expect-observe-dashboard`, in `packages/dashboard/`.
-Both install editable, so tests import the dashboard from its own
-package. The framework itself has no runtime dependencies, and it
-should stay that way; the dashboard depends on the core, never the
-other way, and the core `dashboard` extra depends on the dashboard
-distribution so `pip install "expect-observe[dashboard]"` brings
-both while the base install stays small.
+pytest, ruff, and ty. The framework itself has no runtime
+dependencies, and it should stay that way.
 
 ## Checks
 
@@ -39,9 +32,7 @@ uv run pytest               # tests
 ```
 
 CI runs the same commands on Python 3.11, 3.12, and 3.13 for every push and
-pull request, plus a packages job that builds both distributions
-and fails if the core wheel contains the dashboard package, its
-assets, or Cytoscape, or grows past its size ceiling.
+pull request.
 
 ## Conventions
 
@@ -166,27 +157,3 @@ Keep each pull request to one coherent change, describe the behavior
 before and after, and link the issue it addresses when there is one.
 If the change alters the public API, say so explicitly in the
 description and mark the commit with `!`.
-
-## Releasing
-
-Releases are manual, by tag, and publish both distributions at the
-same version:
-
-1. Bump the version in the root `pyproject.toml`,
-   `src/expect_observe/__init__.py`, and
-   `packages/dashboard/pyproject.toml`, move the changelog
-   Unreleased section under the new version, and update the
-   same-minor pins: the core `dashboard` extra and the dashboard
-   dependency on the core.
-2. Run `make check` and `uv build --all-packages`, and inspect
-   both wheels: core without dashboard files, dashboard with its
-   assets.
-3. Push the release commit, then push an annotated `vX.Y.Z` tag.
-   The publish workflow builds both distributions and uploads
-   them in one run. Each PyPI project, `expect-observe` and
-   `expect-observe-dashboard`, needs its own trusted publisher
-   pointing at this repository, the `publish.yml` workflow, and
-   the `pypi` environment; a new project is configured once as a
-   pending publisher before its first tag.
-4. Verify both projects on PyPI and a clean install of
-   `expect-observe` alone and of `expect-observe[dashboard]`.

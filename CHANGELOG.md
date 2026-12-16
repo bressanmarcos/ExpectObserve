@@ -6,54 +6,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- `on_observe` on `run()` and `resume()`: every observation
-  reports one frozen `Observation` with the surviving
-  candidates, evidence, expectation, and near misses, after the
-  evidence is decided and before `act()` runs, so a watcher
-  shows the current state, or the lack of one, without waiting
-  for the cycle to finish. Empty candidates is an unknown turn,
-  one is the confirmed state, and several still tied is
-  ambiguous; `kind` and `observed` are derived from the
-  candidates, never stored beside them. Without a callback
-  nothing is copied or built, and a callback that raises ends
-  the run before the action, like `on_cycle`.
-- `machine.snapshot()`: the declared shape as a frozen,
-  serializable `MachineSnapshot` of `StateSnapshot` and
-  `TransitionSnapshot` values, states with name, label, checks,
-  priority, final, and handoff, declared transitions with labels
-  and wildcard permission as a `"*"` target, plus mode, perpetual
-  flag, and near-miss sensitivity. No state instance travels with
-  it, so consumers of the definition never know the machine.
-- Dashboard in its own distribution, `expect-observe-dashboard`
-  (`packages/dashboard/` in the same repository), so the core
-  wheel carries no page files or vendored graph library. The
-  `dashboard` extra is a real dependency on it, versions move
-  together, and one release tag publishes both. Its Python code
-  is standard library only like the core.
-  `python -m expect_observe_dashboard` serves a
-  local page listing executions, drawing the declared graph with
-  the current state, the previous state, and the last transition
-  lit, deriving dynamic edges from the observed flow, and
-  showing the current cycle with its evidence grouped by state,
-  detector time with its group, and near misses on unknown. `DashboardReporter` and
-  `AsyncDashboardReporter` receive a `MachineSnapshot` from
-  `machine.snapshot()`, or just the server URL for an
-  observed-only graph, never the machine itself, and are
-  `on_cycle` callbacks that only
-  enqueue: a separate thread or task posts batches, a full queue
-  drops the oldest cycle and counts it, and a slow or missing
-  dashboard never takes time from the watched machine or raises
-  into its run. Executions live in bounded server memory. The
-  page ships as files with their own extensions,
-  `assets/index.html`, `assets/index.css`, and `assets/index.js`,
-  in the dashboard wheel and sdist. The graph is laid out by
-  Cytoscape.js 3.35.1, vendored with its MIT license for offline
-  use and no CDN, with a directed `breadthfirst` layout running
-  left to right, the canvas sized to the graph and fitted to it
-  with a margin, the current state lit green, the previous
-  state and last transition blue, final states double-bordered,
-  priority written on every state, and dynamic edges dashed.
-
 ## [0.4.0]
 
 - Near misses on observation anomalies: `unknown` and
