@@ -21,6 +21,22 @@ def transition_allows(state: "_StateDefinition", target: str) -> bool:
     return target in state.transitions or WILDCARD in state.transitions
 
 
+def priority_exempt(
+    states: Mapping[str, "_StateDefinition"], source: str, target: str
+) -> bool:
+    """Report whether priority dispenses with a declared edge.
+
+    A state with ``priority`` above zero overlays the others: it
+    can interrupt any screen and return to any of them, so strict
+    mode needs no declared edge into it or out of it, and an
+    observed transition touching it is never dynamic. Unknown
+    names are never exempt.
+    """
+    return any(
+        name in states and states[name].priority > 0 for name in (source, target)
+    )
+
+
 def transition_label(state: "_StateDefinition", target: str) -> str | None:
     """Return the diagram label declared for one real destination.
 
@@ -76,6 +92,19 @@ class _StateDefinition:
             machine setting, which defaults to on. ``False`` turns
             it off for this state only, ``True`` turns it back on
             when the machine turned it off.
+        priority: Overlay precedence, a non-negative integer,
+            default zero. When several states match at once, the
+            highest priority wins the tie before history and
+            expectation, which is how a modal over a page is
+            modeled: the page underneath still matches, and the
+            modal on top is the observed state. A priority above
+            zero also dispenses with declared edges in strict
+            mode, into and out of the state, because an overlay
+            can interrupt any screen and return to any of them;
+            diagrams draw it as a dashed side node instead of an
+            edge to every state. Closing the overlay and returning
+            ``None`` lets the next cycle observe the reality
+            underneath with no bias.
 
     The attributes are class-level definition. A parametrized state
     whose name or transitions vary per use may assign them on the
@@ -92,6 +121,7 @@ class _StateDefinition:
     handoff: bool = False
     need: str = ""
     reobserve_before_act: bool | None = None
+    priority: int = 0
 
 
 class State(_StateDefinition):

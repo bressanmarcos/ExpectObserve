@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- `priority` on a state: an overlay such as a modal wins the tie
+  over the screen underneath before history and expectation,
+  dispenses with declared edges into and out of it in strict mode,
+  and draws as a dashed side node in diagrams.
+
 ## [0.1.0]
 
 First public release.

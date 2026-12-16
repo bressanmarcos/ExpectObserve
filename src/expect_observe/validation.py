@@ -71,6 +71,13 @@ def validate_states(
                 f"state {state.name!r}: reobserve_before_act must be "
                 "True, False, or None to inherit the machine setting"
             )
+        priority = state.priority
+        if isinstance(priority, bool) or not isinstance(priority, int) or priority < 0:
+            raise ValueError(
+                f"state {state.name!r}: priority must be a "
+                "non-negative integer, zero for an ordinary state "
+                "and above zero for an overlay"
+            )
         if isinstance(state.checks, str):
             raise ValueError(
                 f"state {state.name!r}: checks must be a tuple of check labels"
