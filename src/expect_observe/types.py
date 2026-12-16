@@ -230,6 +230,92 @@ RunResult = Finished | Paused
 
 
 @dataclass(frozen=True)
+class StateSnapshot:
+    """One declared state, as plain serializable data.
+
+    Part of :class:`MachineSnapshot`: the declared shape of a
+    state without the state instance, its detector, or its action,
+    so a consumer can draw, audit, or store the definition without
+    knowing the machine that produced it.
+
+    Attributes:
+        name: State name.
+        label: Diagram label. Empty means the name is shown instead.
+        checks: Labels of the conditions ``detect()`` tests, in
+            declaration order.
+        priority: Precedence when several states match. Only the
+            ordering matters, negatives allowed, no value special.
+        final: Whether reaching this state ends the job.
+        handoff: Whether this state hands control back to a human.
+    """
+
+    name: StateName
+    label: str
+    checks: tuple[str, ...]
+    priority: int
+    final: bool
+    handoff: bool
+
+
+@dataclass(frozen=True)
+class TransitionSnapshot:
+    """One declared transition, as plain serializable data.
+
+    Attributes:
+        source: Name of the state declaring the transition.
+        target: Destination state name, or ``"*"`` for the wildcard
+            generic permission to reach any valid state. The
+            wildcard is permission, not a destination, and never
+            expands into one transition per state.
+        label: Diagram label declared for the transition, possibly
+            empty.
+    """
+
+    source: StateName
+    target: StateName
+    label: str
+
+
+@dataclass(frozen=True)
+class MachineSnapshot:
+    """The declared shape of a machine, as plain serializable data.
+
+    ``machine.snapshot()`` returns this frozen value: states and
+    declared transitions with their labels, plus the configuration
+    a consumer of the definition needs. It carries no state
+    instance, detector, action, world, or context, and
+    ``json.dumps(asdict(snapshot))`` serializes it as it stands,
+    so tests, diagrams, auditors, and watchers consume the same
+    data without knowing the machine, and the machine knows none
+    of them. It is a portrait of the definition at call time:
+    mutating a state afterwards does not change a snapshot already
+    taken, and observed or dynamic transitions are not in it, only
+    declared ones.
+
+    Attributes:
+        machine: Machine name.
+        mode: ``"lenient"`` or ``"strict"`` handling of undeclared
+            transitions.
+        perpetual: Whether the machine runs without needing a
+            final state.
+        near_miss_max_missing: Most failed checks a state may have
+            and still be named a near miss, given at least one
+            check held. Zero means near misses are off.
+        states: Declared states, in declaration order.
+        transitions: Declared transitions, grouped by source state
+            in declaration order, wildcard permission included as
+            a ``"*"`` target.
+    """
+
+    machine: str
+    mode: Mode
+    perpetual: bool
+    near_miss_max_missing: int
+    states: tuple[StateSnapshot, ...]
+    transitions: tuple[TransitionSnapshot, ...]
+
+
+@dataclass(frozen=True)
 class Cycle:
     """One turn of the loop, reported through ``on_cycle``.
 

@@ -6,7 +6,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -50,7 +50,7 @@ class Sent(State):
 
 
 def make_machine() -> Machine:
-    return Machine("demo", states=[Form(), Sent()])
+    return Machine("demo", states=[Form(), Sent()], near_miss_max_missing=2)
 
 
 def make_cycle(observed: str = "form", outcome: str | None = "expect:sent") -> Cycle:
@@ -76,7 +76,7 @@ def get_json(url: str) -> Any:
 def test_reporter_posts_snapshot_cycles_and_close() -> None:
     with DashboardServer(port=0) as server:
         machine = make_machine()
-        reporter = DashboardReporter(machine, server.url)
+        reporter = DashboardReporter(machine.snapshot(), server.url)
         result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)
@@ -97,15 +97,21 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
         assert all(c["run_id"] == reporter.run_id for c in detail["cycles"])
         assert all(c["ts"] > 0 for c in detail["cycles"])
         snapshot = detail["snapshot"]
+        assert snapshot["machine"] == "demo"
+        assert snapshot["near_miss_max_missing"] == 2
         assert [s["name"] for s in snapshot["states"]] == ["form", "sent"]
-        assert snapshot["declared_edges"] == [{"source": "form", "target": "sent"}]
+        assert snapshot["states"][0]["label"] == "Form"
+        assert snapshot["states"][1]["final"] is True
+        assert snapshot["transitions"] == [
+            {"source": "form", "target": "sent", "label": "submit"}
+        ]
         assert detail["dynamic_edges"] == []
 
 
 def test_machine_completes_with_dashboard_dead() -> None:
     machine = make_machine()
     reporter = DashboardReporter(
-        machine,
+        machine.snapshot(),
         "http://127.0.0.1:1",
         timeout=0.2,
     )
@@ -127,7 +133,7 @@ def test_callback_returns_while_server_is_slow() -> None:
         release.wait(timeout=5)
 
     machine = make_machine()
-    reporter = DashboardReporter(machine, _sender=slow_sender)
+    reporter = DashboardReporter(_sender=slow_sender)
     started = time.monotonic()
     result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
     elapsed = time.monotonic() - started
@@ -147,7 +153,6 @@ def test_full_queue_drops_oldest_and_counts() -> None:
         release.wait(timeout=5)
 
     reporter = DashboardReporter(
-        make_machine(),
         queue_size=2,
         batch_size=1,
         _sender=blocking_sender,
@@ -192,7 +197,7 @@ def test_async_reporter_posts_without_blocking() -> None:
     async def main() -> None:
         with DashboardServer(port=0) as server:
             machine = AsyncMachine("demo", states=[Loading(), Ready()])
-            reporter = AsyncDashboardReporter(machine, server.url)
+            reporter = AsyncDashboardReporter(machine.snapshot(), server.url)
             result = await machine.run(
                 {"stage": "loading"}, {}, poll=0, on_cycle=reporter
             )
@@ -231,7 +236,7 @@ def test_store_marks_active_then_ended_by_silence() -> None:
     store = DashboardStore(active_window=0.05)
     payload = {
         "machine": "demo",
-        "snapshot": {"states": [], "declared_edges": []},
+        "snapshot": {"states": [], "transitions": []},
         "cycles": [
             {
                 "run_id": "r1",
@@ -252,12 +257,15 @@ def test_store_marks_active_then_ended_by_silence() -> None:
 def test_store_derives_dynamic_edges_like_the_library() -> None:
     snapshot = {
         "states": [
-            {"name": "a", "transitions": {"b": ""}, "priority": 0},
-            {"name": "b", "transitions": {}, "priority": 0},
-            {"name": "c", "transitions": {"*": "close"}, "priority": 0},
-            {"name": "d", "transitions": {}, "priority": 1},
+            {"name": "a", "priority": 0},
+            {"name": "b", "priority": 0},
+            {"name": "c", "priority": 0},
+            {"name": "d", "priority": 1},
         ],
-        "declared_edges": [{"source": "a", "target": "b"}],
+        "transitions": [
+            {"source": "a", "target": "b", "label": ""},
+            {"source": "c", "target": "*", "label": "close"},
+        ],
     }
 
     def envelope(seq: int, observed: str, outcome: str | None) -> dict[str, Any]:
@@ -320,8 +328,66 @@ def test_store_bounds_runs_and_cycles() -> None:
     assert runs[0]["cycle_count"] == 2
 
 
+def test_url_only_reporter_draws_observed_graph() -> None:
+    with DashboardServer(port=0) as server:
+        machine = make_machine()
+        reporter = DashboardReporter(server.url)
+        result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
+        assert isinstance(result, Finished)
+        assert reporter.close(timeout=5)
+        detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
+        assert detail["machine"] == "demo"
+        snapshot = detail["snapshot"]
+        assert [s["name"] for s in snapshot["states"]] == ["form", "sent"]
+        assert snapshot["transitions"] == [
+            {"source": "form", "target": "sent", "label": ""}
+        ]
+        assert snapshot["near_miss_max_missing"] == 1
+        assert detail["dynamic_edges"] == []
+
+
+def test_store_without_snapshot_derives_dynamic_from_observed() -> None:
+    store = DashboardStore()
+    store.ingest(
+        "r1",
+        {
+            "machine": "demo",
+            "snapshot": None,
+            "cycles": [
+                {
+                    "run_id": "r1",
+                    "seq": seq,
+                    "ts": time.time(),
+                    "cycle": {
+                        "observed": observed,
+                        "outcome": outcome,
+                        "evidence": {observed: {observed: True}},
+                        "candidates": [observed],
+                        "expected": None,
+                    },
+                }
+                for seq, observed, outcome in [
+                    (1, "a", "expect:b"),
+                    (2, "b", "none"),
+                    (3, "c", None),
+                ]
+            ],
+            "dropped": 0,
+            "closed": True,
+        },
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["dynamic_edges"] == [{"source": "b", "target": "c", "count": 1}]
+    assert [s["name"] for s in detail["snapshot"]["states"]] == ["a", "b", "c"]
+
+
 def test_reporter_rejects_bad_configuration() -> None:
     with pytest.raises(ValueError, match="http"):
-        DashboardReporter(make_machine(), "ftp://example.invalid")
+        DashboardReporter("ftp://example.invalid")
     with pytest.raises(ValueError, match="queue_size"):
-        DashboardReporter(make_machine(), queue_size=0)
+        DashboardReporter(queue_size=0)
+    with pytest.raises(TypeError, match="MachineSnapshot"):
+        DashboardReporter(cast("Any", make_machine()))
+    with pytest.raises(ValueError, match="twice"):
+        DashboardReporter("http://127.0.0.1:1", "http://127.0.0.1:2")

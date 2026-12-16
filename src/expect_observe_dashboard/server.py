@@ -1,10 +1,13 @@
 """Dashboard server: standard library only, memory only.
 
-Executions arrive as batches of cycle envelopes from a reporter.
-The server keeps a bounded number of executions and cycles, derives
-dynamic edges from the observed flow, and serves one page that
-lists executions, draws the declared graph with the latest
-observed state lit, and shows the current cycle. It listens on
+Executions arrive as batches of cycle envelopes from a reporter,
+with the declared shape as a ``MachineSnapshot`` portrait in the
+first batch when the reporter was given one. The server keeps a
+bounded number of executions and cycles, derives dynamic edges
+from the observed flow, and serves one page that lists
+executions, draws the declared graph, or only the observed one
+when no snapshot was reported, with the latest observed state
+lit, and shows the current cycle. It listens on
 localhost by default: state and check names come from the watched
 application and say more than an open network should hear.
 """
@@ -126,7 +129,7 @@ class DashboardStore:
             if run is None:
                 return None
             detail = self._summary(run)
-            detail["snapshot"] = run.snapshot
+            detail["snapshot"] = run.snapshot or self._observed_snapshot(run)
             detail["cycles"] = list(run.cycles)
             detail["dynamic_edges"] = [
                 {"source": source, "target": target, "count": count}
@@ -198,21 +201,85 @@ class DashboardStore:
             return
         if source == target or (source, target) in run.expected_edges:
             return
+        if run.snapshot is None:
+            # Cycles only, no declared shape: every observed move
+            # the previous outcome did not expect is dynamic, and
+            # the graph is whatever observation reached.
+            key = (source, target)
+            run.dynamic[key] = run.dynamic.get(key, 0) + 1
+            return
         states = {
             state.get("name"): state
-            for state in (run.snapshot or {}).get("states", [])
+            for state in run.snapshot.get("states", [])
             if isinstance(state, dict)
         }
         origin = states.get(source)
         if origin is None or target not in states:
             return
-        transitions = origin.get("transitions") or {}
-        if target in transitions or "*" in transitions:
+        declared = {
+            (edge.get("source"), edge.get("target"))
+            for edge in run.snapshot.get("transitions", [])
+            if isinstance(edge, dict)
+        }
+        if (source, target) in declared or (source, "*") in declared:
             return
         if origin.get("priority", 0) != states[target].get("priority", 0):
             return
         key = (source, target)
         run.dynamic[key] = run.dynamic.get(key, 0) + 1
+
+    def _observed_snapshot(self, run: _Run) -> dict[str, Any]:
+        """Graph portrait derived from cycles alone, no snapshot.
+
+        States are the names evidence, candidates, expectation,
+        and observation actually reached, in first-seen order,
+        with the checks evidence named. Transitions are the
+        expected edges outcomes declared; every other observed
+        move already reads as dynamic. Labels, priorities, final
+        marks, and a configured near-miss sensitivity are exactly
+        what reporting ``machine.snapshot()`` adds.
+        """
+        states: dict[str, dict[str, Any]] = {}
+
+        def note(name: Any, checks: Any = ()) -> None:
+            if not isinstance(name, str) or not name:
+                return
+            state = states.setdefault(
+                name,
+                {
+                    "name": name,
+                    "label": "",
+                    "checks": [],
+                    "priority": 0,
+                    "final": False,
+                    "handoff": False,
+                },
+            )
+            for check in checks if isinstance(checks, dict) else ():
+                if check not in state["checks"]:
+                    state["checks"].append(check)
+
+        for envelope in run.cycles:
+            cycle = envelope.get("cycle") or {}
+            for name, evidence in (cycle.get("evidence") or {}).items():
+                note(name, evidence)
+            for name in cycle.get("candidates") or ():
+                note(name)
+            note(cycle.get("observed"))
+            for name in cycle.get("expected") or ():
+                note(name)
+        return {
+            "machine": run.machine,
+            "mode": None,
+            "perpetual": False,
+            "near_miss_max_missing": 1,
+            "states": list(states.values()),
+            "transitions": [
+                {"source": source, "target": target, "label": ""}
+                for source, target in sorted(run.expected_edges)
+                if source in states and target in states
+            ],
+        }
 
 
 class _HttpServer(ThreadingHTTPServer):

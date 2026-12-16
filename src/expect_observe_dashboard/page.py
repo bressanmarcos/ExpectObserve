@@ -171,22 +171,17 @@ function layout(states, edges) {
 
 function renderGraph(detail, latest) {
   graphEl.replaceChildren();
-  const snapshot = detail.snapshot || { states: [], declared_edges: [] };
+  const snapshot = detail.snapshot || { states: [], transitions: [] };
   const states = snapshot.states || [];
   if (!states.length) {
-    graphEl.append(el("p", "No declared graph reported yet."));
+    graphEl.append(el("p", "No graph reported yet."));
     return;
   }
-  const labels = new Map();
-  for (const state of states) {
-    for (const [target, label] of Object.entries(state.transitions || {})) {
-      if (label) labels.set(state.name + "->" + target, label);
-    }
-  }
   const edges = [];
-  for (const edge of snapshot.declared_edges || []) {
-    edges.push({ ...edge, dynamic: false,
-                 label: labels.get(edge.source + "->" + edge.target) || "" });
+  for (const edge of snapshot.transitions || []) {
+    // The wildcard is generic permission, not a destination.
+    if (edge.target === "*") continue;
+    edges.push({ ...edge, dynamic: false, label: edge.label || "" });
   }
   for (const edge of detail.dynamic_edges || []) {
     edges.push({ ...edge, dynamic: true,

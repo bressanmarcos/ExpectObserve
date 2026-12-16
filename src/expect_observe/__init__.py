@@ -68,6 +68,13 @@ outside a run it raises :class:`NoActiveRun`. A popup state uses it
 to return where it interrupted without bookkeeping in ``ctx``,
 which stays entirely the caller's.
 
+``machine.snapshot()`` returns the declared shape as a frozen
+:class:`MachineSnapshot`: states, declared transitions with labels,
+and the configuration a consumer of the definition needs, plain
+serializable data with no state instance in it. Tests, diagrams,
+auditors, and watchers consume that value without knowing the
+machine, and the machine knows none of them.
+
 Passing ``on_cycle`` to ``run()`` or ``resume()`` reports every
 turn of the loop as a frozen :class:`Cycle`: observed state,
 candidates, evidence, expectation, outcome, detector times and
@@ -103,6 +110,7 @@ from expect_observe.types import (
     Evidence,
     Expect,
     Finished,
+    MachineSnapshot,
     Mode,
     NearMiss,
     ObservedEvidence,
@@ -110,7 +118,9 @@ from expect_observe.types import (
     Paused,
     RunResult,
     StateName,
+    StateSnapshot,
     Stay,
+    TransitionSnapshot,
     UnknownState,
 )
 
@@ -126,6 +136,7 @@ __all__ = [
     "Finished",
     "Machine",
     "MachineAlreadyRan",
+    "MachineSnapshot",
     "Mode",
     "NearMiss",
     "NoActiveRun",
@@ -137,7 +148,9 @@ __all__ = [
     "Runtime",
     "State",
     "StateName",
+    "StateSnapshot",
     "Stay",
+    "TransitionSnapshot",
     "UnknownState",
     "__version__",
     "get_runtime",

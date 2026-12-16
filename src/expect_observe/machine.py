@@ -13,6 +13,7 @@ from expect_observe.state import State, _detect_arity, _StateDefinition
 from expect_observe.types import (
     Cycle,
     Detection,
+    MachineSnapshot,
     Mode,
     ObservedEntry,
     ObservedEvidence,
@@ -169,6 +170,33 @@ class _MachineBase:
         """
         self._core.validate()
         return self
+
+    def snapshot(self) -> MachineSnapshot:
+        """Return the declared shape as frozen serializable data.
+
+        States with name, label, checks, priority, final, and
+        handoff; declared transitions with their labels, wildcard
+        permission included as a ``"*"`` target; and the mode,
+        perpetual flag, and near-miss sensitivity a consumer of
+        the definition needs. No state instance, detector, action,
+        world, or context travels with it, and
+        ``json.dumps(asdict(snapshot))`` serializes it as it
+        stands, so a test, a diagram, an auditor, or a watcher
+        consumes the definition without knowing the machine, and
+        the machine knows none of them. Observed and dynamic
+        transitions are not in it, only declared ones.
+
+        Returns:
+            The frozen :class:`MachineSnapshot` of the definition
+            at call time. Mutating a state afterwards does not
+            change a snapshot already taken.
+
+        Raises:
+            ValueError: If the definition was mutated into a shape
+                that cannot run as declared, as in
+                :meth:`validate`.
+        """
+        return self._core.snapshot()
 
     def edges(
         self,

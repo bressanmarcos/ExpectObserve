@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `machine.snapshot()`: the declared shape as a frozen,
+  serializable `MachineSnapshot` of `StateSnapshot` and
+  `TransitionSnapshot` values, states with name, label, checks,
+  priority, final, and handoff, declared transitions with labels
+  and wildcard permission as a `"*"` target, plus mode, perpetual
+  flag, and near-miss sensitivity. No state instance travels with
+  it, so consumers of the definition never know the machine.
 - Dashboard in its own package, `expect_observe_dashboard`,
   installed with the `dashboard` extra and standard library only
   like the core. `python -m expect_observe_dashboard` serves a
@@ -13,7 +20,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the latest observed state lit, deriving dynamic edges from the
   observed flow, and showing the current cycle with its evidence
   and near misses on unknown. `DashboardReporter` and
-  `AsyncDashboardReporter` are `on_cycle` callbacks that only
+  `AsyncDashboardReporter` receive a `MachineSnapshot` from
+  `machine.snapshot()`, or just the server URL for an
+  observed-only graph, never the machine itself, and are
+  `on_cycle` callbacks that only
   enqueue: a separate thread or task posts batches, a full queue
   drops the oldest cycle and counts it, and a slow or missing
   dashboard never takes time from the watched machine or raises

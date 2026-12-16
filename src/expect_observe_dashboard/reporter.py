@@ -5,6 +5,14 @@ work happens on a separate thread for a synchronous machine, or in
 a separate task for an asynchronous machine, so a slow or missing
 dashboard never takes time from the machine being watched and never
 raises into its run.
+
+A reporter never receives the machine. It receives the declared
+shape as data, a ``MachineSnapshot`` from ``machine.snapshot()``,
+sent with the first batch so the page can draw states and edges
+never visited, or no snapshot at all, in which case the page
+draws only what cycles observe. The core knows nothing of this
+package, and this package knows no machine: cycles and a snapshot
+are the whole coupling.
 """
 
 import asyncio
@@ -16,35 +24,12 @@ import urllib.request
 import uuid
 from collections import deque
 from dataclasses import asdict
-from typing import Any, Protocol
+from typing import Any
 
-from expect_observe import Cycle
+from expect_observe import Cycle, MachineSnapshot
 
 Sender = Any
 """Callable posting one JSON payload to one URL with one timeout."""
-
-
-class _MachineLike(Protocol):
-    """The machine surface a reporter reads for its snapshot."""
-
-    @property
-    def name(self) -> str:
-        """Machine name."""
-        ...
-
-    @property
-    def states(self) -> dict[str, Any]:
-        """State instances by name."""
-        ...
-
-    @property
-    def near_miss_max_missing(self) -> int:
-        """Near-miss sensitivity configured on the machine."""
-        ...
-
-    def edges(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-        """Declared and dynamic edges."""
-        ...
 
 
 def _post_json(url: str, payload: dict[str, Any], timeout: float) -> None:
@@ -60,36 +45,12 @@ def _post_json(url: str, payload: dict[str, Any], timeout: float) -> None:
         response.read()
 
 
-def _snapshot(machine: _MachineLike) -> dict[str, Any]:
-    """Read the declared machine shape sent with the first batch."""
-    declared, _dynamic = machine.edges()
-    return {
-        "machine": machine.name,
-        "near_miss_max_missing": machine.near_miss_max_missing,
-        "states": [
-            {
-                "name": state.name,
-                "label": state.label,
-                "checks": list(state.checks),
-                "transitions": dict(state.transitions),
-                "final": bool(state.final),
-                "handoff": bool(state.handoff),
-                "priority": int(state.priority),
-            }
-            for state in machine.states.values()
-        ],
-        "declared_edges": [
-            {"source": source, "target": target} for source, target in sorted(declared)
-        ],
-    }
-
-
 class _ReporterBase:
     """Queue, envelope, and batch bookkeeping shared by reporters."""
 
     def __init__(
         self,
-        machine: _MachineLike,
+        snapshot: MachineSnapshot | str | None = None,
         url: str = "http://127.0.0.1:8765",
         *,
         run_id: str | None = None,
@@ -98,11 +59,22 @@ class _ReporterBase:
         timeout: float = 2.0,
         _sender: Sender | None = None,
     ) -> None:
-        """Create a reporter for one machine job.
+        """Create a reporter for one execution.
+
+        The reporter receives data, never the machine:
+        ``DashboardReporter(machine.snapshot(), url)`` sends the
+        declared shape with the first batch, so the page draws
+        states and edges never visited, with labels, priorities,
+        and the near-miss sensitivity the machine was configured
+        with. ``DashboardReporter(url)``, or no argument for the
+        default local server, reports cycles only: the page then
+        draws the states and moves observation actually reached,
+        and near misses use the default sensitivity.
 
         Args:
-            machine: The machine whose cycles will be reported. Its
-                declared shape is read once, here.
+            snapshot: Declared shape from ``machine.snapshot()``,
+                a dashboard URL as shorthand for ``url`` with no
+                snapshot, or ``None`` for cycles only.
             url: Base URL of the dashboard server.
             run_id: Identity of this job on the dashboard. Generated
                 when omitted. Reuse the reporter, and therefore the
@@ -113,7 +85,24 @@ class _ReporterBase:
             batch_size: Most cycles posted in one request.
             timeout: Seconds one post may take before it is dropped.
             _sender: Transport override used by tests.
+
+        Raises:
+            TypeError: If ``snapshot`` is neither a
+                ``MachineSnapshot``, a URL string, nor ``None``:
+                the machine itself is not accepted, pass
+                ``machine.snapshot()``.
+            ValueError: If the URL is given twice, is not http or
+                https, or a bound is not positive.
         """
+        if isinstance(snapshot, str):
+            if url != "http://127.0.0.1:8765":
+                raise ValueError("dashboard url given twice")
+            url, snapshot = snapshot, None
+        elif snapshot is not None and not isinstance(snapshot, MachineSnapshot):
+            raise TypeError(
+                "snapshot must be a MachineSnapshot from "
+                "machine.snapshot(), a dashboard url, or None"
+            )
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("dashboard url must be an http or https URL")
@@ -123,8 +112,14 @@ class _ReporterBase:
             raise ValueError("batch_size must be at least 1")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
-        self._machine_name = machine.name
-        self._snapshot = _snapshot(machine)
+        self._machine_name: str | None = (
+            snapshot.machine if snapshot is not None else None
+        )
+        # Plain JSON data, copied: the reporter holds the portrait,
+        # not the value the caller could still be holding.
+        self._snapshot: dict[str, Any] | None = (
+            json.loads(json.dumps(asdict(snapshot))) if snapshot is not None else None
+        )
         self._url = url.rstrip("/")
         self._run_id = run_id or uuid.uuid4().hex
         self._queue_size = queue_size
@@ -169,6 +164,8 @@ class _ReporterBase:
         """Queue one cycle. Never raises and never waits on network."""
         try:
             with self._lock:
+                if self._machine_name is None:
+                    self._machine_name = cycle.machine
                 self._seq += 1
                 if self._closed:
                     self._dropped += 1
@@ -203,7 +200,7 @@ class _ReporterBase:
             dropped = self._dropped
         return {
             "run_id": self._run_id,
-            "machine": self._machine_name,
+            "machine": self._machine_name or "unknown",
             "snapshot": snapshot,
             "cycles": [
                 {
@@ -258,9 +255,32 @@ class DashboardReporter(_ReporterBase):
     process.
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Create the reporter and start its posting thread."""
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        snapshot: MachineSnapshot | str | None = None,
+        url: str = "http://127.0.0.1:8765",
+        *,
+        run_id: str | None = None,
+        queue_size: int = 1000,
+        batch_size: int = 50,
+        timeout: float = 2.0,
+        _sender: Sender | None = None,
+    ) -> None:
+        """Create the reporter and start its posting thread.
+
+        Arguments are the reporter's data and bounds, as in
+        :class:`_ReporterBase`: a ``MachineSnapshot`` from
+        ``machine.snapshot()`` or a bare URL, never the machine.
+        """
+        super().__init__(
+            snapshot,
+            url,
+            run_id=run_id,
+            queue_size=queue_size,
+            batch_size=batch_size,
+            timeout=timeout,
+            _sender=_sender,
+        )
         self._wake = threading.Condition(self._lock)
         self._thread = threading.Thread(
             target=self._work,
@@ -341,11 +361,8 @@ class AsyncDashboardReporter(_ReporterBase):
     the last cycles and mark the execution ended.
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Create the reporter. Its task starts on the first cycle."""
-        super().__init__(*args, **kwargs)
-        self._task: asyncio.Task[None] | None = None
-        self._wake_event: asyncio.Event | None = None
+    _task: asyncio.Task[None] | None = None
+    _wake_event: asyncio.Event | None = None
 
     async def __call__(self, cycle: Cycle) -> None:
         """Enqueue one cycle. This is the ``on_cycle`` callback."""

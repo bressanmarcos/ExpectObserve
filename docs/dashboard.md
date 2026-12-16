@@ -28,6 +28,15 @@ dashboard never takes time from the machine and never raises into
 its run. A full queue drops the oldest cycle and counts the drop,
 shown on the page.
 
+The reporter never receives the machine. It receives the declared
+shape as data, `machine.snapshot()`: a frozen, serializable
+`MachineSnapshot` with states, declared transitions and labels,
+priorities, final and handoff marks, and the near-miss
+sensitivity, sent with the first batch so the page can draw
+states and edges never visited. The core knows nothing of the
+dashboard, and the dashboard knows no machine: cycles and a
+snapshot are the whole coupling.
+
 ```python
 import json
 import urllib.request
@@ -58,7 +67,7 @@ class Sent(State):
 
 server = DashboardServer(port=0).start()
 machine = Machine("demo", states=[Form(), Sent()])
-reporter = DashboardReporter(machine, server.url)
+reporter = DashboardReporter(machine.snapshot(), server.url)
 result = machine.run({"stage": "form"}, ctx={}, poll=0, on_cycle=reporter)
 reporter.close()
 with urllib.request.urlopen(f"{server.url}/api/runs") as response:
@@ -80,16 +89,28 @@ even though cycle numbers restart. A new job gets a new reporter.
 
 On `AsyncMachine`, `AsyncDashboardReporter` is the twin: the async
 callback enqueues and returns, a separate task posts, and
-`await reporter.close()` flushes.
+`await reporter.close()` flushes. It takes the same snapshot or
+bare URL.
+
+The snapshot is optional. `DashboardReporter(server.url)`, or no
+argument for the default local server, reports cycles only: the
+page then draws the states and moves observation actually
+reached, expected edges from outcomes, every other observed move
+dynamic, and near misses at the default sensitivity. What the
+snapshot adds is exactly the declared half: unvisited states and
+edges, labels, priorities, final and handoff marks, and the
+configured near-miss sensitivity.
 
 ## What the page shows
 
 - Executions, freshest first, active ones marked. An execution is
   active while batches arrive and ended when it closes or goes
   silent. Click one to watch it.
-- The declared graph, drawn from the snapshot the reporter sends
-  with its first batch: states, labels, priorities, final and
-  handoff marks, declared edges with their labels.
+- The graph: declared, drawn from the snapshot the reporter sends
+  with its first batch, states, labels, priorities, final and
+  handoff marks, declared transitions with their labels; or
+  observed only, derived from cycles when no snapshot was
+  reported.
 - Dynamic edges, derived on the server from consecutive observed
   states outside the declared transitions, the wildcard
   permission, and priority crossings, counted and dashed, the
