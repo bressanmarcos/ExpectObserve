@@ -21,18 +21,17 @@ def transition_allows(state: "_StateDefinition", target: str) -> bool:
     return target in state.transitions or WILDCARD in state.transitions
 
 
-def crosses_priority_level(
+def crosses_priority(
     states: Mapping[str, "_StateDefinition"], source: str, target: str
 ) -> bool:
-    """Report whether a transition crosses priority levels.
+    """Report whether a transition crosses priority.
 
-    Priority is only an ordering, so the levels are relative: a
-    modal above the screens it interrupts crosses a level going
-    in and coming back, whatever the numbers are. Strict mode
-    needs no declared edge for a crossing, and an observed
-    crossing is never dynamic. Moving between states of equal
-    priority stays on one level and keeps the declared-edge
-    contract. Unknown names never cross.
+    Priority is only an ordering, so the comparison is relative:
+    a higher-priority state crosses priority going in and coming
+    back, whatever the numbers are. Strict mode needs no declared
+    edge for a crossing, and an observed crossing is never
+    dynamic. Moving between states of equal priority keeps the
+    declared-edge contract. Unknown names never cross.
     """
     return (
         source in states
@@ -101,20 +100,18 @@ class _StateDefinition:
             no value is special, negative values are allowed, and
             shifting every priority by the same amount changes
             nothing. The highest priority wins the tie before
-            history and expectation, which is how a modal over a
-            page is modeled: the page underneath still matches,
-            and the modal on top is the observed state. A
-            negative priority models the opposite, a background
-            state that loses to every default state matching
-            beside it. In strict mode a transition crossing
-            priority levels needs no declared edge, because an
-            overlay can interrupt any screen below it and return
-            to any of them, while moving within one level keeps
-            the declared-edge contract. Diagrams draw states
-            above the lowest level as dashed side nodes instead
-            of an edge to every state. Closing the overlay and
-            returning ``None`` lets the next cycle observe the
-            reality underneath with no bias.
+            history and expectation. A negative priority models
+            the opposite, a background state that loses to every
+            default state matching beside it. In strict mode a
+            transition crossing priority needs no declared edge,
+            because a higher-priority state can interrupt any
+            lower-priority state and return to any of them, while
+            equal priority keeps the declared-edge contract.
+            Diagrams draw states above the lowest priority as
+            dashed side nodes instead of an edge to every state.
+            Finishing the higher-priority state and returning
+            ``None`` lets the next cycle observe the remaining
+            reality with no bias.
 
     The attributes are class-level definition. A parametrized state
     whose name or transitions vary per use may assign them on the

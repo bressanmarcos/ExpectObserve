@@ -165,11 +165,11 @@ machine turned it off, and `None`, the default, inherits.
 ## A modal over any page
 
 A cookie banner, language picker, or login wall can open over any
-screen, and the screen underneath still matches its detector. That
-is an overlay, and `priority` declares it: when several states
-match at once, the highest priority wins before history and
-expectation, so the modal is the observed state and the page below
-needs no check excluding it.
+screen, and the screen underneath still matches its detector. Give
+the modal higher `priority`: when several states match at once,
+the highest priority wins before history and expectation, so the
+modal is the observed state and the page below needs no check
+excluding it.
 
 ```python
 from expect_observe import Expect, Machine, State
@@ -221,16 +221,16 @@ is underneath with no bias.
 Only the ordering matters. No value is special, negative values
 are allowed, and shifting every priority by the same amount
 changes nothing: `priority = 1` over the default `0` is the same
-overlay as `10` over `0`, and a background state that should lose
+effect as `10` over `0`, and a background state that should lose
 to every default state matching beside it takes a negative value.
-In strict mode, crossing priority levels needs no declared edge,
-because an overlay can interrupt any screen below it and return to
-any of them, while moving between states of equal priority keeps
-the declared-edge contract. Diagrams draw states above the lowest
-level present as dashed side nodes instead of an edge to every
-state. Keep distinct levels for genuine layers: giving an ordinary
-screen its own level also dispenses with its edges to other
-levels.
+In strict mode, crossing priority needs no declared edge, because
+a higher-priority state can interrupt any lower-priority state and
+return to any of them, while moving between states of equal
+priority keeps the declared-edge contract. Diagrams draw states
+above the lowest priority present as dashed side nodes instead of
+an edge to every state. Use distinct priorities only where
+precedence should differ: giving an ordinary state its own
+priority also dispenses with its edges across priority.
 
 ## Click the element, not the coordinates
 

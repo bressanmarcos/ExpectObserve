@@ -8,10 +8,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `priority` on a state: only the ordering matters, negatives
   allowed and no value special. The highest priority wins the tie
-  over the screen underneath before history and expectation,
-  crossing priority levels dispenses with declared edges in
-  strict mode while moving within a level does not, and states
-  above the lowest level draw as dashed side nodes in diagrams.
+  before history and expectation, crossing priority dispenses
+  with declared edges in strict mode while equal priority does
+  not, and states above the lowest priority draw as dashed side
+  nodes in diagrams.
 
 ## [0.1.0]
 

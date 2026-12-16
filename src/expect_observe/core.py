@@ -12,7 +12,7 @@ from expect_observe.runtime import Runtime
 from expect_observe.state import (
     WILDCARD,
     _StateDefinition,
-    crosses_priority_level,
+    crosses_priority,
     transition_allows,
 )
 from expect_observe.store import _Store
@@ -280,9 +280,9 @@ class _Core:
         expected set and the origin state's declared transitions is
         ``undeclared``. A wildcard transition declares generic
         permission, so any valid destination it covers is accepted.
-        Crossing priority levels dispenses with the declared
-        edge: an overlay can interrupt any screen below it and
-        return to any of them, while moving within one level
+        Crossing priority dispenses with the declared edge: a
+        higher-priority state can interrupt any lower-priority
+        state and return to any of them, while equal priority
         keeps the contract. Staying put and declared branches
         are accepted even when the expectation is not confirmed.
         After ``None`` there is no expectation, so any destination
@@ -298,7 +298,7 @@ class _Core:
             return
         if transition_allows(self.states[origin], current):
             return
-        if crosses_priority_level(self.states, origin, current):
+        if crosses_priority(self.states, origin, current):
             return
         raise Anomaly(
             "undeclared",
@@ -481,7 +481,7 @@ class _Core:
                     if (
                         target != current
                         and not transition_allows(state, target)
-                        and not crosses_priority_level(self.states, current, target)
+                        and not crosses_priority(self.states, current, target)
                     ):
                         raise Anomaly(
                             "undeclared",
