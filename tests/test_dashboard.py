@@ -216,29 +216,66 @@ def test_async_reporter_posts_without_blocking() -> None:
 
 def test_server_serves_page_and_assets() -> None:
     assets = files("expect_observe_dashboard") / "assets"
-    for name in ("dashboard.html", "dashboard.css", "dashboard.js"):
+    for name in (
+        "index.html",
+        "index.css",
+        "index.js",
+        "cytoscape.min.js",
+        "cytoscape.LICENSE.txt",
+    ):
         assert (assets / name).is_file()
+    assert len((assets / "cytoscape.min.js").read_bytes()) > 400_000
+    assert "The Cytoscape Consortium" in (assets / "cytoscape.LICENSE.txt").read_text()
     with DashboardServer(port=0) as server:
         with urllib.request.urlopen(server.url, timeout=5) as response:
             page = response.read().decode()
             assert response.headers.get_content_type() == "text/html"
-            assert response.headers["Content-Security-Policy"] == "default-src 'self'"
+            assert "script-src 'self'" in response.headers["Content-Security-Policy"]
+            assert (
+                "style-src 'self' 'unsafe-inline'"
+                in response.headers["Content-Security-Policy"]
+            )
         assert "ExpectObserve dashboard" in page
-        assert "/assets/dashboard.css" in page
-        assert "/assets/dashboard.js" in page
+        assert "/assets/index.css" in page
+        assert page.index("/assets/cytoscape.min.js") < page.index("/assets/index.js")
+        assert "Cytoscape.js 3.35.1" in page
+        assert "/assets/cytoscape.LICENSE.txt" in page
+        assert "http://" not in page
+        assert "https://" not in page
         with urllib.request.urlopen(
-            f"{server.url}/assets/dashboard.css", timeout=5
+            f"{server.url}/assets/index.css", timeout=5
         ) as response:
             style = response.read().decode()
             assert response.headers.get_content_type() == "text/css"
-        assert ".node.active" in style
+        assert "#graph" in style
+        assert ".graph-legend" in style
         with urllib.request.urlopen(
-            f"{server.url}/assets/dashboard.js", timeout=5
+            f"{server.url}/assets/index.js", timeout=5
         ) as response:
             script = response.read().decode()
             assert response.headers.get_content_type() == "text/javascript"
+        assert "renderRuns" in script
+        assert "getJson" in script
         assert "renderGraph" in script
+        assert 'name: "breadthfirst"' in script
+        assert '"priority " + priority' in script
+        assert "edge.dynamic" in script
         assert "Near misses" in script
+        assert "http://" not in script
+        assert "https://" not in script
+        with urllib.request.urlopen(
+            f"{server.url}/assets/cytoscape.min.js", timeout=5
+        ) as response:
+            vendor = response.read()
+            assert response.headers.get_content_type() == "text/javascript"
+        assert len(vendor) > 400_000
+        assert b"The Cytoscape Consortium" in vendor
+        with urllib.request.urlopen(
+            f"{server.url}/assets/cytoscape.LICENSE.txt", timeout=5
+        ) as response:
+            license_text = response.read().decode()
+            assert response.headers.get_content_type() == "text/plain"
+        assert "Permission is hereby granted" in license_text
         assert get_json(f"{server.url}/healthz") == {"ok": True}
         with pytest.raises(urllib.error.HTTPError) as excinfo:
             get_json(f"{server.url}/api/runs/nope")

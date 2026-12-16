@@ -231,4 +231,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The dashboard vendors
+[Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
+under its MIT license, included beside the vendored file in
+`src/expect_observe_dashboard/assets/`.

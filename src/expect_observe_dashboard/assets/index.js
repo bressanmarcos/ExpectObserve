@@ -3,6 +3,9 @@ const runsEl = document.getElementById("runs");
 const statusEl = document.getElementById("status");
 const titleEl = document.getElementById("run-title");
 const graphEl = document.getElementById("graph");
+const graphEmptyEl = document.getElementById("graph-empty");
+let graph = null;
+let graphSignature = null;
 const cycleEl = document.getElementById("cycle");
 let selected = null;
 
@@ -10,14 +13,6 @@ function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
-  return node;
-}
-
-function svgEl(tag, attrs) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    node.setAttribute(key, value);
-  }
   return node;
 }
 
@@ -53,55 +48,119 @@ function renderRuns(runs) {
   }
 }
 
-function layout(states, edges) {
-  const names = states.map((state) => state.name);
-  const incoming = new Map(names.map((name) => [name, 0]));
-  const outgoing = new Map(names.map((name) => [name, []]));
-  for (const edge of edges) {
-    if (!incoming.has(edge.source) || !incoming.has(edge.target)) continue;
-    if (edge.source === edge.target) continue;
-    incoming.set(edge.target, incoming.get(edge.target) + 1);
-    outgoing.get(edge.source).push(edge.target);
-  }
-  const layer = new Map();
-  const queue = names.filter((name) => incoming.get(name) === 0);
-  for (const name of queue) layer.set(name, 0);
-  while (queue.length) {
-    const name = queue.shift();
-    for (const target of outgoing.get(name)) {
-      const next = layer.get(name) + 1;
-      if (!layer.has(target) || layer.get(target) < next) {
-        if (next <= names.length) {
-          layer.set(target, next);
-          queue.push(target);
-        }
-      }
-    }
-  }
-  let deepest = Math.max(0, ...layer.values());
-  for (const name of names) {
-    if (!layer.has(name)) layer.set(name, ++deepest);
-  }
-  const rows = new Map();
-  const pos = new Map();
-  for (const name of names) {
-    const col = layer.get(name);
-    const row = rows.get(col) || 0;
-    rows.set(col, row + 1);
-    pos.set(name, { x: 20 + col * 215, y: 20 + row * 92 });
-  }
-  const width = 40 + (deepest + 1) * 215;
-  const height = 40 + Math.max(1, ...rows.values()) * 92;
-  return { pos, width, height };
+function graphStyle() {
+  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const text = dark ? "#f0f6fc" : "#1f2328";
+  const page = dark ? "#0d1117" : "#ffffff";
+  const node = dark ? "#161b22" : "#ffffff";
+  const border = dark ? "#8b949e" : "#6e7781";
+  return [
+    {
+      selector: "node",
+      style: {
+        "shape": "round-rectangle",
+        "width": "label",
+        "height": "label",
+        "padding": "14px",
+        "label": "data(label)",
+        "text-wrap": "wrap",
+        "text-max-width": "190px",
+        "text-valign": "center",
+        "text-halign": "center",
+        "font-size": "13px",
+        "line-height": 1.35,
+        "color": text,
+        "background-color": node,
+        "border-color": border,
+        "border-width": 2,
+      },
+    },
+    {
+      selector: "node.priority-nonzero",
+      style: { "border-color": dark ? "#bc8cff" : "#8250df" },
+    },
+    {
+      selector: "node.handoff",
+      style: { "border-style": "dashed" },
+    },
+    {
+      selector: "node.final",
+      style: { "border-style": "double", "border-width": 5 },
+    },
+    {
+      selector: "node.active",
+      style: {
+        "background-color": dark ? "#123524" : "#dafbe1",
+        "border-color": "#2da44e",
+        "border-width": 4,
+        "overlay-color": "#2da44e",
+        "overlay-opacity": 0.14,
+        "overlay-padding": "8px",
+      },
+    },
+    {
+      selector: "edge",
+      style: {
+        "width": 2,
+        "line-color": border,
+        "target-arrow-color": border,
+        "target-arrow-shape": "triangle",
+        "arrow-scale": 1.1,
+        "curve-style": "bezier",
+        "control-point-step-size": 56,
+        "label": "data(label)",
+        "font-size": "11px",
+        "color": text,
+        "text-background-color": page,
+        "text-background-opacity": 0.94,
+        "text-background-padding": "3px",
+        "text-border-color": border,
+        "text-border-opacity": 0.4,
+        "text-border-width": 1,
+        "text-rotation": "autorotate",
+        "text-margin-y": -10,
+        "text-wrap": "wrap",
+        "text-max-width": "150px",
+      },
+    },
+    {
+      selector: "edge.dynamic",
+      style: {
+        "line-style": "dashed",
+        "line-color": "#d29922",
+        "target-arrow-color": "#d29922",
+      },
+    },
+  ];
 }
 
-function renderGraph(detail, latest) {
-  graphEl.replaceChildren();
+function graphElements(detail, latest) {
   const snapshot = detail.snapshot || { states: [], transitions: [] };
   const states = snapshot.states || [];
-  if (!states.length) {
-    graphEl.append(el("p", "No graph reported yet."));
-    return;
+  const names = new Set(states.map((state) => state.name));
+  const observed = latest ? latest.cycle.observed : null;
+  const elements = [];
+  const signature = [detail.run_id || ""];
+  for (const state of states) {
+    const priority = state.priority ?? 0;
+    const bits = [state.name, "priority " + priority];
+    if (state.final) bits.push("final");
+    if (state.handoff) bits.push("handoff");
+    const classes = [];
+    if (state.name === observed) classes.push("active");
+    if (state.final) classes.push("final");
+    if (state.handoff) classes.push("handoff");
+    if (priority !== 0) classes.push("priority-nonzero");
+    elements.push({
+      data: {
+        id: "state:" + state.name,
+        label: (state.label || state.name) + "\n" + bits.join(" - "),
+        priority,
+      },
+      classes: classes.join(" "),
+    });
+    signature.push(["state", state.name, state.label || "", priority,
+                    Boolean(state.final), Boolean(state.handoff)]);
   }
   const edges = [];
   for (const edge of snapshot.transitions || []) {
@@ -113,62 +172,85 @@ function renderGraph(detail, latest) {
     edges.push({ ...edge, dynamic: true,
                  label: "dynamic x" + edge.count });
   }
-  const { pos, width, height } = layout(states, edges);
-  const svg = svgEl("svg", { width, height, role: "img" });
-  const defs = svgEl("defs");
-  const marker = svgEl("marker", { id: "arrow", viewBox: "0 0 10 10",
-    refX: 9, refY: 5, markerWidth: 7, markerHeight: 7,
-    orient: "auto-start-reverse" });
-  const tip = svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#888" });
-  marker.append(tip);
-  defs.append(marker);
-  svg.append(defs);
-  const nodeW = 165, nodeH = 56;
-  for (const edge of edges) {
-    const from = pos.get(edge.source), to = pos.get(edge.target);
-    if (!from || !to) continue;
-    let path;
-    if (edge.source === edge.target) {
-      const x = from.x + nodeW / 2, y = from.y;
-      path = "M " + x + " " + y + " C " + (x - 34) + " " + (y - 38) +
-             ", " + (x + 34) + " " + (y - 38) + ", " + (x + 8) + " " + y;
-    } else {
-      path = "M " + (from.x + nodeW) + " " + (from.y + nodeH / 2) +
-             " L " + to.x + " " + (to.y + nodeH / 2);
-    }
-    svg.append(svgEl("path", { d: path,
-      class: edge.dynamic ? "edge dynamic" : "edge",
-      "marker-end": "url(#arrow)" }));
-    if (edge.label) {
-      const text = svgEl("text", {
-        x: (from.x + to.x + nodeW) / 2,
-        y: (from.y + to.y) / 2 + nodeH / 2 - 6,
-        "text-anchor": "middle", class: "edge-label" });
-      text.textContent = edge.label;
-      svg.append(text);
-    }
-  }
-  const observed = latest ? latest.cycle.observed : null;
-  for (const state of states) {
-    const at = pos.get(state.name);
-    const group = svgEl("g", { class: "node" +
-      (state.name === observed ? " active" : "") +
-      (state.final ? " final" : "") });
-    group.append(svgEl("rect", { x: at.x, y: at.y, width: nodeW,
-      height: nodeH, rx: 10 }));
-    const title = svgEl("text", { x: at.x + 10, y: at.y + 23 });
-    title.textContent = state.label || state.name;
-    const sub = svgEl("text", { x: at.x + 10, y: at.y + 42, class: "sub" });
-    const bits = [state.name];
-    if (state.priority) bits.push("priority " + state.priority);
-    if (state.final) bits.push("final");
-    if (state.handoff) bits.push("handoff");
-    sub.textContent = bits.join(" - ");
-    group.append(title, sub);
-    svg.append(group);
-  }
-  graphEl.append(svg);
+  edges.forEach((edge, index) => {
+    if (!names.has(edge.source) || !names.has(edge.target)) return;
+    elements.push({
+      data: {
+        id: "edge:" + index,
+        source: "state:" + edge.source,
+        target: "state:" + edge.target,
+        label: edge.label,
+      },
+      classes: edge.dynamic ? "dynamic" : "",
+    });
+    signature.push(["edge", edge.source, edge.target,
+                    edge.dynamic ? "dynamic" : edge.label]);
+  });
+  return { states, elements, signature: JSON.stringify(signature) };
 }
+
+function renderGraph(detail, latest) {
+  const { states, elements, signature } = graphElements(detail, latest);
+  if (!states.length) {
+    if (graph) graph.destroy();
+    graph = null;
+    graphSignature = null;
+    graphEl.hidden = true;
+    graphEmptyEl.hidden = false;
+    return;
+  }
+  graphEl.hidden = false;
+  graphEmptyEl.hidden = true;
+  if (typeof cytoscape !== "function") {
+    graphEmptyEl.hidden = false;
+    graphEmptyEl.textContent = "Graph library unavailable.";
+    return;
+  }
+  if (!graph) {
+    graph = cytoscape({
+      container: graphEl,
+      elements,
+      style: graphStyle(),
+      layout: { name: "preset" },
+      minZoom: 0.2,
+      maxZoom: 2.5,
+      wheelSensitivity: 0.2,
+    });
+    graphSignature = null;
+  }
+  if (signature !== graphSignature) {
+    graph.elements().remove();
+    graph.add(elements);
+    graph.layout({
+      name: "breadthfirst",
+      directed: true,
+      padding: 48,
+      spacingFactor: 1.65,
+      avoidOverlap: true,
+      nodeDimensionsIncludeLabels: true,
+      animate: false,
+      fit: true,
+    }).run();
+    graph.fit(undefined, 48);
+    graphSignature = signature;
+    return;
+  }
+  // Same topology: refresh labels and the lit state in place, so
+  // the one-second poll never resets layout, pan, or zoom.
+  for (const element of elements) {
+    const current = graph.getElementById(element.data.id);
+    current.data("label", element.data.label);
+    current.classes(element.classes || "");
+  }
+}
+
+window.matchMedia("(prefers-color-scheme: dark)")
+  .addEventListener("change", () => {
+    if (graph) graph.style(graphStyle()).update();
+  });
+window.addEventListener("resize", () => {
+  if (graph) graph.resize();
+});
 
 function nearMisses(detail, cycle) {
   const limit = (detail.snapshot || {}).near_miss_max_missing ?? 1;

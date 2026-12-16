@@ -14,16 +14,11 @@ main { display: grid; grid-template-columns: 17rem 1fr; gap: 1rem; }
 .dot { display: inline-block; width: .6em; height: .6em;
        border-radius: 50%; background: #999; margin-right: .4em; }
 .dot.active { background: #2da44e; }
-#graph { overflow: auto; border: 1px solid #8888; border-radius: .5rem; }
-#graph svg { display: block; }
-.node rect { fill: transparent; stroke: #888; }
-.node.active rect { stroke: #2da44e; stroke-width: 3; }
-.node.final rect { stroke-width: 2; }
-.node text { fill: currentColor; font-size: 13px; }
-.node .sub { font-size: 11px; opacity: .7; }
-.edge { stroke: #888; fill: none; }
-.edge.dynamic { stroke-dasharray: 5 4; }
-.edge-label { fill: currentColor; font-size: 11px; opacity: .8; }
+#graph { height: min(52vh, 36rem); min-height: 22rem; width: 100%;
+         border: 1px solid #8888; border-radius: .5rem; }
+#graph-empty { opacity: .75; }
+.graph-legend { opacity: .75; font-size: .9em; }
+footer { opacity: .75; font-size: .9em; margin-top: 1rem; }
 table { border-collapse: collapse; margin: .5rem 0; }
 th, td { border: 1px solid #8888; padding: .25rem .5rem; text-align: left; }
 .held { color: #2da44e; }

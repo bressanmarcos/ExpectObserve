@@ -1,4 +1,4 @@
-"""Dashboard server: standard library only, memory only.
+"""Dashboard server: Python standard library only, memory only.
 
 Executions arrive as batches of cycle envelopes from a reporter,
 with the declared shape as a ``MachineSnapshot`` portrait in the
@@ -27,9 +27,17 @@ _MAX_BODY = 5_000_000
 """Largest accepted batch body, in bytes."""
 
 _ASSETS = {
-    "/": ("dashboard.html", "text/html; charset=utf-8"),
-    "/assets/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
-    "/assets/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/assets/index.css": ("index.css", "text/css; charset=utf-8"),
+    "/assets/index.js": ("index.js", "text/javascript; charset=utf-8"),
+    "/assets/cytoscape.min.js": (
+        "cytoscape.min.js",
+        "text/javascript; charset=utf-8",
+    ),
+    "/assets/cytoscape.LICENSE.txt": (
+        "cytoscape.LICENSE.txt",
+        "text/plain; charset=utf-8",
+    ),
 }
 """Page files by URL: each asset keeps its own extension on disk."""
 
@@ -368,7 +376,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Content-Security-Policy", "default-src 'self'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)

@@ -23,8 +23,9 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# The dashboard is standard library only, like the core. The extra
-# names the feature for installers; it adds no dependency.
+# The dashboard Python code is standard library only, like the
+# core, and its page vendors Cytoscape.js for offline use. The
+# extra names the feature for installers; it adds no dependency.
 dashboard = []
 
 [project.urls]
@@ -51,6 +52,11 @@ artifacts = ["src/expect_observe_dashboard/assets/*"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/expect_observe", "src/expect_observe_dashboard"]
+
+[tool.hatch.build.targets.sdist]
+# The source distribution carries only what building the wheel
+# needs: no tests, docs, examples, or repository tooling.
+only-include = ["src", "pyproject.toml", "README.md", "LICENSE"]
 
 [tool.ruff]
 target-version = "py311"

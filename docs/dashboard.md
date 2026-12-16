@@ -7,11 +7,15 @@ cycle with its evidence, candidates, outcome, and detector times.
 Several machines can report to one server, from one process or
 many.
 
-It lives in its own package, `expect_observe_dashboard`, standard
-library only like the core. The page is plain files with their own
-extensions, `assets/dashboard.html`, `assets/dashboard.css`, and
-`assets/dashboard.js`, served by the dashboard server. Install it
-with the extra that names it:
+It lives in its own package, `expect_observe_dashboard`. The
+Python code is standard library only like the core. The page is
+plain files with their own extensions, `assets/index.html`,
+`assets/index.css`, and `assets/index.js`, served by the dashboard
+server. Its graph uses
+[Cytoscape.js](https://js.cytoscape.org/) 3.35.1, vendored as
+`assets/cytoscape.min.js` with its MIT license beside it, so the
+page works offline and loads nothing from a CDN. Install it with
+the extra that names it:
 
 ```bash
 pip install "expect-observe[dashboard]"
@@ -112,11 +116,16 @@ configured near-miss sensitivity.
   with its first batch, states, labels, priorities, final and
   handoff marks, declared transitions with their labels; or
   observed only, derived from cycles when no snapshot was
-  reported.
+  reported. Cytoscape.js lays it out with its directed
+  `breadthfirst` layout, distributing states and separating edge
+  labels instead of placing states in one row. The latest
+  observed state is lit green, final states carry a double
+  border, and priority is written on every state. Refreshing the
+  current cycle does not reset layout, pan, or zoom.
 - Dynamic edges, derived on the server from consecutive observed
   states outside the declared transitions, the wildcard
-  permission, and priority crossings, counted and dashed, the
-  library rule.
+  permission, and priority crossings, counted and dashed orange,
+  the library rule.
 - The current cycle: observed state or unknown, candidates,
   expected destinations, outcome, evidence check by check,
   detector times, detector errors, and dropped cycles. On an

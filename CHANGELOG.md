@@ -14,8 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   flag, and near-miss sensitivity. No state instance travels with
   it, so consumers of the definition never know the machine.
 - Dashboard in its own package, `expect_observe_dashboard`,
-  installed with the `dashboard` extra and standard library only
-  like the core. `python -m expect_observe_dashboard` serves a
+  installed with the `dashboard` extra; its Python code is
+  standard library only like the core.
+  `python -m expect_observe_dashboard` serves a
   local page listing executions, drawing the declared graph with
   the latest observed state lit, deriving dynamic edges from the
   observed flow, and showing the current cycle with its evidence
@@ -29,8 +30,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dashboard never takes time from the watched machine or raises
   into its run. Executions live in bounded server memory. The
   page ships as files with their own extensions,
-  `assets/dashboard.html`, `assets/dashboard.css`, and
-  `assets/dashboard.js`, in both wheel and sdist.
+  `assets/index.html`, `assets/index.css`, and `assets/index.js`,
+  in both wheel and sdist. The graph is laid out by Cytoscape.js
+  3.35.1, vendored with its MIT license for offline use and no
+  CDN, with a directed `breadthfirst` layout, the latest observed
+  state lit, final states double-bordered, priority written on
+  every state, and dynamic edges dashed.
 
 ## [0.4.0]
 
