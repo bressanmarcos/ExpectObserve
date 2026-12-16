@@ -315,6 +315,86 @@ class MachineSnapshot:
     transitions: tuple[TransitionSnapshot, ...]
 
 
+ObservationKind = Literal["confirmed", "unknown", "ambiguous"]
+"""What one observation decided, derived from its candidates.
+
+No candidate survived tie-breaking is ``"unknown"``, exactly one
+is ``"confirmed"``, and several still tied is ``"ambiguous"``.
+It is a reading of :attr:`Observation.candidates`, never a second
+fact stored beside them, so the two cannot disagree.
+"""
+
+
+@dataclass(frozen=True)
+class Observation:
+    """One observation, reported through ``on_observe`` every cycle.
+
+    Handed to the caller after the evidence is decided and before
+    ``act()`` runs, so a watcher can show the current state, or
+    the lack of one, without waiting for the cycle to finish.
+    Every observation reports, confirmed or not: the candidates
+    that survived priority, history, and expectation say which.
+    None survived is an unknown turn, exactly one is the
+    confirmed state, and several still tied is an ambiguous turn.
+    It is a portrait of that instant: reobservation before
+    ``act()`` may still find a confirmed state gone and abort the
+    action, and a final state, a stop, a guard, or an anomaly may
+    keep ``act()`` from running at all. Names and booleans only,
+    never the world or the context.
+
+    Attributes:
+        machine: Name of the machine that observed.
+        cycle: Cycle number in this stretch of the job, from 1.
+            ``resume()`` starts a new stretch, so numbering restarts.
+        candidates: States still in the tie after priority,
+            history, and expectation broke it as far as they
+            could, in declaration order. Empty is unknown, one is
+            confirmed, several is ambiguous. A state whose
+            detector matched but lost the tie is not here; its
+            evidence still is.
+        evidence: Named evidence from every state at observation,
+            keyed by state name. A state whose detector raised has
+            no entry.
+        expected: Destinations the previous action expected when
+            the cycle started, or ``None`` when nothing was
+            expected.
+        near_misses: States that almost matched this observation,
+            fewest missing checks first, as on an ``unknown`` or
+            ``ambiguous`` anomaly. Present on confirmed turns too,
+            so a watcher reads the same diagnosis either way.
+    """
+
+    machine: str
+    cycle: int
+    candidates: tuple[StateName, ...]
+    evidence: ObservedEvidence
+    expected: tuple[StateName, ...] | None
+    near_misses: tuple[NearMiss, ...] = ()
+
+    @property
+    def observed(self) -> StateName | None:
+        """The confirmed state, or ``None`` when none confirmed.
+
+        Derived from the candidates: exactly one candidate is the
+        observed state, and an unknown or ambiguous turn confirms
+        no state, so it invents none here either.
+        """
+        return self.candidates[0] if len(self.candidates) == 1 else None
+
+    @property
+    def kind(self) -> ObservationKind:
+        """``"unknown"``, ``"confirmed"``, or ``"ambiguous"``.
+
+        Calculated from the candidate count, never stored, so it
+        cannot disagree with the candidates it summarizes.
+        """
+        if not self.candidates:
+            return "unknown"
+        if len(self.candidates) == 1:
+            return "confirmed"
+        return "ambiguous"
+
+
 @dataclass(frozen=True)
 class Cycle:
     """One turn of the loop, reported through ``on_cycle``.

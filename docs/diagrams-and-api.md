@@ -66,7 +66,7 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None)` | Run one job. Returns `Finished` or `Paused`. |
+| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None)` | Run one job. Returns `Finished` or `Paused`. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
@@ -97,6 +97,14 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
   `detect()` and `act()` through `get_runtime()`: `state`,
   `previous`, `expected`, `cycle`, `acts_in_state`,
   `seconds_in_state`. See
+  [Evidence and context](evidence-and-context.md).
+- `Observation`: frozen record of one observation, handed to
+  the `on_observe` callback of `run()` and `resume()` after the
+  evidence is decided and before `act()` runs, every turn:
+  `machine`, `cycle`, `candidates`, `evidence`, `expected`,
+  `near_misses`, with `kind` and `observed` derived from the
+  surviving candidates: empty is `"unknown"`, one is
+  `"confirmed"`, several still tied is `"ambiguous"`. See
   [Evidence and context](evidence-and-context.md).
 - `Cycle`: frozen record of one finished turn, handed to the
   `on_cycle` callback of `run()` and `resume()` on every way out

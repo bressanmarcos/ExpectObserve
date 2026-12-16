@@ -25,7 +25,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run playwright install --with-deps chromium
+      # --with-deps shells out to apt and downloads the browser, so a
+      # transient mirror or CDN failure can fail an otherwise green run.
+      - name: Install Chromium for Playwright
+        run: |
+          for attempt in 1 2 3; do
+            uv run playwright install --with-deps chromium && exit 0
+            echo "install attempt $attempt failed, retrying"
+            sleep 15
+          done
+          exit 1
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check

@@ -215,6 +215,29 @@ run there is no cycle to describe, and the call raises
 `NoActiveRun` instead of inventing one. A state that never calls
 it stays pure and testable in isolation.
 
+## Watch the observed state
+
+`on_observe` is for a watcher that should not wait for the cycle
+to finish: pass a callback to `run()` or `resume()` and every
+observation reports one frozen `Observation` after the evidence
+is decided and before `act()` runs, final and stopped cycles
+included. It carries `machine`, `cycle`, `candidates`,
+`evidence`, `expected`, and `near_misses`, names and booleans
+only. The candidates are who survived priority, history, and
+expectation: empty is an unknown turn, one is the confirmed
+state, and several still tied is ambiguous. `kind` reads that
+count as `"unknown"`, `"confirmed"`, or `"ambiguous"`, and
+`observed` is the confirmed state or `None`, both derived from
+the candidates rather than stored beside them. Unknown and
+ambiguous turns report too, evidence and near misses attached,
+which is where a watcher earns its keep: the lost cycle is the
+one worth showing. The observation is the state at inference
+time: reobservation before `act()` may still find it gone and
+abort the action. Without a callback nothing is copied or
+built; a callback that raises ends the run before the action,
+like `on_cycle`. On `AsyncMachine` it is an async callback,
+awaited before the action.
+
 ## Observe every cycle
 
 `get_runtime()` is for a state inside the cycle. `on_cycle` is for

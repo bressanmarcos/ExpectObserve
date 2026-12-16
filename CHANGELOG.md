@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `on_observe` on `run()` and `resume()`: every observation
+  reports one frozen `Observation` with the surviving
+  candidates, evidence, expectation, and near misses, after the
+  evidence is decided and before `act()` runs, so a watcher
+  shows the current state, or the lack of one, without waiting
+  for the cycle to finish. Empty candidates is an unknown turn,
+  one is the confirmed state, and several still tied is
+  ambiguous; `kind` and `observed` are derived from the
+  candidates, never stored beside them. Without a callback
+  nothing is copied or built, and a callback that raises ends
+  the run before the action, like `on_cycle`.
 - `machine.snapshot()`: the declared shape as a frozen,
   serializable `MachineSnapshot` of `StateSnapshot` and
   `TransitionSnapshot` values, states with name, label, checks,
