@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `on_cycle` on `run()` and `resume()`: every turn of the loop
+  reports one frozen `Cycle` with the observed state, candidates,
+  evidence, expectation, outcome, detector times and error type
+  names, and action time, on unknown, aborted, final, paused, and
+  anomaly turns alike. Writing a journal from it belongs to the
+  caller; without a callback nothing is timed or built, and a
+  callback that raises ends the run.
+
 ## [0.2.0]
 
 - `priority` on a state: only the ordering matters, negatives

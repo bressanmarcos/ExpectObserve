@@ -64,6 +64,14 @@ outside a run it raises :class:`NoActiveRun`. A popup state uses it
 to return where it interrupted without bookkeeping in ``ctx``,
 which stays entirely the caller's.
 
+Passing ``on_cycle`` to ``run()`` or ``resume()`` reports every
+turn of the loop as a frozen :class:`Cycle`: observed state,
+candidates, evidence, expectation, outcome, detector times and
+error type names, and action time, on unknown, aborted, final,
+paused, and anomaly cycles alike. What to do with it, such as
+writing a journal, belongs to the caller; the library opens no
+file, and without a callback nothing is timed or built.
+
 A machine runs a finite task by default, ending at a final state or
 ``Done``. With ``perpetual=True`` it needs no final state: it keeps
 observing and acting, resting in a state with ``Stay`` or ``None`` when there is
@@ -85,6 +93,7 @@ from expect_observe.machine import Machine
 from expect_observe.runtime import Runtime, get_runtime
 from expect_observe.state import AsyncState, State
 from expect_observe.types import (
+    Cycle,
     Detection,
     Done,
     Evidence,
@@ -103,6 +112,7 @@ __all__ = [
     "Anomaly",
     "AsyncMachine",
     "AsyncState",
+    "Cycle",
     "Detection",
     "Done",
     "Evidence",

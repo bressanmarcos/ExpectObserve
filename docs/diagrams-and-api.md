@@ -66,7 +66,7 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None)` | Run one job. Returns `Finished` or `Paused`. |
+| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None)` | Run one job. Returns `Finished` or `Paused`. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
@@ -92,6 +92,13 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
   `previous`, `expected`, `cycle`, `acts_in_state`,
   `seconds_in_state`. See
   [Evidence and context](evidence-and-context.md).
+- `Cycle`: frozen record of one finished turn, handed to the
+  `on_cycle` callback of `run()` and `resume()` on every way out
+  of a cycle: `machine`, `cycle`, `observed`, `candidates`,
+  `evidence`, `expected`, `outcome`, `detect_ms`,
+  `detector_errors`, `act_ms`. Writing a journal from it belongs
+  to the caller; without a callback nothing is timed or built.
+  See [Evidence and context](evidence-and-context.md).
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.

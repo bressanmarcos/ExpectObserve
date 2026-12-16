@@ -17,6 +17,7 @@ from expect_observe.state import (
 )
 from expect_observe.store import _Store
 from expect_observe.types import (
+    Cycle,
     Detection,
     Done,
     Evidence,
@@ -59,6 +60,45 @@ class _RunState:
     entered: bool = False
     unknown_cycles: int = 0
     unknown_episode: UnknownState | None = None
+
+
+@dataclass
+class _CycleRecord:
+    """Mutable bookkeeping for one cycle, only when reporting it.
+
+    A loop creates one per cycle only when the caller passed
+    ``on_cycle``; without a callback nothing is timed, copied, or
+    built. The loop fills it as the cycle unfolds and hands the
+    frozen :class:`Cycle` to the callback exactly once, on every
+    way out of the cycle: normal, unknown, aborted reobservation,
+    final, paused, and anomaly alike.
+    """
+
+    cycle: int
+    expected: tuple[str, ...] | None
+    observed: str | None = None
+    candidates: tuple[str, ...] = ()
+    evidence: ObservedEvidence = field(default_factory=dict)
+    outcome: str | None = None
+    detect_ms: dict[str, float] = field(default_factory=dict)
+    detector_errors: dict[str, str] = field(default_factory=dict)
+    act_ms: float | None = None
+    emitted: bool = False
+
+    def build(self, machine: str) -> Cycle:
+        """Freeze the record, copying every mutable field."""
+        return Cycle(
+            machine=machine,
+            cycle=self.cycle,
+            observed=self.observed,
+            candidates=self.candidates,
+            evidence={name: dict(checks) for name, checks in self.evidence.items()},
+            expected=self.expected,
+            outcome=self.outcome,
+            detect_ms=dict(self.detect_ms),
+            detector_errors=dict(self.detector_errors),
+            act_ms=self.act_ms,
+        )
 
 
 class _Core:
