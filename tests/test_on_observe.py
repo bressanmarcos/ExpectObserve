@@ -1,4 +1,4 @@
-"""Per-observation reporting: confirmed state, before the action."""
+"""Per-observation reporting: every turn, before the action."""
 
 import asyncio
 from dataclasses import FrozenInstanceError
@@ -15,6 +15,7 @@ from expect_observe import (
     Expect,
     Finished,
     Machine,
+    NearMiss,
     Observation,
     State,
 )
@@ -66,14 +67,16 @@ def test_observation_fires_before_act_and_on_final() -> None:
         "sent": {"sent": False},
     }
     assert first.expected is None
+    assert first.kind == "confirmed"
+    assert first.near_misses == ()
     assert second.cycle == 2
     assert second.observed == "sent"
     assert second.expected == ("sent",)
     with pytest.raises(FrozenInstanceError):
-        cast("Any", first).observed = "sent"
+        cast("Any", first).candidates = ("sent",)
 
 
-def test_unknown_turns_report_no_observation() -> None:
+def test_unknown_turns_report_unknown_observations() -> None:
     seen: list[Observation] = []
     world: dict = {"stage": "nowhere", "waits": 0}
 
@@ -86,17 +89,44 @@ def test_unknown_turns_report_no_observation() -> None:
     result = machine.run(world, {}, poll=0, sleep=sleep, on_observe=seen.append)
 
     assert isinstance(result, Finished)
-    assert [o.observed for o in seen] == ["sent"]
-    assert seen[0].cycle == 3
+    assert [o.kind for o in seen] == ["unknown", "unknown", "confirmed"]
+    assert [o.observed for o in seen] == [None, None, "sent"]
+    assert [o.candidates for o in seen] == [(), (), ("sent",)]
+    assert [o.cycle for o in seen] == [1, 2, 3]
+    # Evidence travels on unknown turns too.
+    assert seen[0].evidence["form"] == {"form shown": False}
+    assert seen[0].near_misses == ()
 
 
-def test_ambiguous_turn_reports_no_observation() -> None:
+def test_unknown_observation_carries_near_misses() -> None:
+    class Almost(State):
+        name = "almost"
+        final = True
+
+        def detect(self, world):
+            return {"shown": True, "ready": False}
+
+    seen: list[Observation] = []
+    machine = Machine("demo", states=[Almost()], unknown_grace_cycles=0)
+    with pytest.raises(Anomaly) as raised:
+        machine.run({}, {}, poll=0, on_observe=seen.append)
+
+    assert raised.value.kind == "unknown"
+    assert len(seen) == 1
+    assert seen[0].kind == "unknown"
+    assert seen[0].observed is None
+    assert seen[0].candidates == ()
+    assert seen[0].near_misses == (NearMiss(state="almost", missing=("ready",)),)
+    assert seen[0].near_misses == raised.value.near_misses
+
+
+def test_ambiguous_turn_reports_tied_candidates() -> None:
     class Twin(State):
         name = "twin"
         final = True
 
         def detect(self, world):
-            return True
+            return {"twin shown": True, "ready": True}
 
     class Other(State):
         name = "other"
@@ -105,13 +135,53 @@ def test_ambiguous_turn_reports_no_observation() -> None:
         def detect(self, world):
             return True
 
+    class Almost(State):
+        name = "almost"
+        final = True
+
+        def detect(self, world):
+            return {"shown": True, "ready": False}
+
     seen: list[Observation] = []
-    machine = Machine("demo", states=[Twin(), Other()])
+    machine = Machine("demo", states=[Twin(), Other(), Almost()])
     with pytest.raises(Anomaly) as raised:
         machine.run({}, {}, poll=0, on_observe=seen.append)
 
     assert raised.value.kind == "ambiguous"
-    assert seen == []
+    assert len(seen) == 1
+    assert seen[0].kind == "ambiguous"
+    assert seen[0].observed is None
+    assert seen[0].candidates == ("twin", "other")
+    assert seen[0].near_misses == (NearMiss(state="almost", missing=("ready",)),)
+
+
+def test_tie_broken_by_priority_reports_one_candidate() -> None:
+    class Page(State):
+        name = "page"
+        final = True
+
+        def detect(self, world):
+            return True
+
+    class Banner(State):
+        name = "banner"
+        priority = 1
+        final = True
+
+        def detect(self, world):
+            return True
+
+    seen: list[Observation] = []
+    machine = Machine("demo", states=[Page(), Banner()])
+    result = machine.run({}, {}, poll=0, on_observe=seen.append)
+
+    assert isinstance(result, Finished)
+    assert len(seen) == 1
+    assert seen[0].kind == "confirmed"
+    assert seen[0].observed == "banner"
+    assert seen[0].candidates == ("banner",)
+    # The losing match is out of the candidates, not the evidence.
+    assert seen[0].evidence["page"] == {"page": True}
 
 
 def test_raising_callback_ends_run_before_act() -> None:
@@ -212,3 +282,31 @@ def test_async_observation_fires_before_act() -> None:
 
     assert isinstance(result, Finished)
     assert events == ["observe:form", "act:form", "observe:sent"]
+
+
+def test_async_unknown_turn_reports_observation() -> None:
+    seen: list[Observation] = []
+    world: dict = {"stage": "nowhere", "waits": 0}
+
+    class AsyncSent(AsyncState):
+        name = "sent"
+        final = True
+
+        async def detect(self, world):
+            return world["stage"] == "sent"
+
+    async def on_observe(observation: Observation) -> None:
+        seen.append(observation)
+
+    async def sleep(_seconds: float) -> None:
+        world["waits"] += 1
+        world["stage"] = "sent"
+
+    machine = AsyncMachine("demo", states=[AsyncSent()])
+    result = asyncio.run(
+        machine.run(world, {}, poll=0, sleep=sleep, on_observe=on_observe)
+    )
+
+    assert isinstance(result, Finished)
+    assert [o.kind for o in seen] == ["unknown", "confirmed"]
+    assert [o.observed for o in seen] == [None, "sent"]

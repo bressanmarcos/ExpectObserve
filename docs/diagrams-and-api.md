@@ -97,11 +97,13 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
   `previous`, `expected`, `cycle`, `acts_in_state`,
   `seconds_in_state`. See
   [Evidence and context](evidence-and-context.md).
-- `Observation`: frozen record of one confirmed observation,
-  handed to the `on_observe` callback of `run()` and `resume()`
-  after the state is inferred and before `act()` runs:
-  `machine`, `cycle`, `observed`, `candidates`, `evidence`,
-  `expected`. Unknown and ambiguous turns report none. See
+- `Observation`: frozen record of one observation, handed to
+  the `on_observe` callback of `run()` and `resume()` after the
+  evidence is decided and before `act()` runs, every turn:
+  `machine`, `cycle`, `candidates`, `evidence`, `expected`,
+  `near_misses`, with `kind` and `observed` derived from the
+  surviving candidates: empty is `"unknown"`, one is
+  `"confirmed"`, several still tied is `"ambiguous"`. See
   [Evidence and context](evidence-and-context.md).
 - `Cycle`: frozen record of one finished turn, handed to the
   `on_cycle` callback of `run()` and `resume()` on every way out

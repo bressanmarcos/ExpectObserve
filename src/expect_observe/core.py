@@ -103,6 +103,26 @@ class _CycleRecord:
         )
 
 
+@dataclass
+class _ObservationDecision:
+    """What one observation decided, anomaly still unraised.
+
+    The loops report the observation before anything else the
+    turn does, so an anomaly the observation earned travels in
+    here instead of raising past the report: ``candidates`` are
+    the states still tied after tie-breaking, empty for unknown,
+    one for confirmed, several for ambiguous, ``current`` is the
+    confirmed state when there is one, ``unknown`` is the grace
+    declaration of an unknown turn still riding through, and
+    ``anomaly`` is raised by the loop after reporting.
+    """
+
+    candidates: tuple[StateName, ...]
+    current: StateName | None = None
+    unknown: UnknownState | None = None
+    anomaly: Anomaly | None = None
+
+
 class _Core:
     """Pure decision core shared by the sync and async machines.
 
@@ -260,35 +280,32 @@ class _Core:
         setting = self.states[current].reobserve_before_act
         return self.reobserve_before_act if setting is None else setting
 
-    def decide(
+    def _surviving_candidates(
         self,
         cands: list[StateName],
         last: StateName | None,
         expected: StateName | Iterable[StateName] | None,
-    ) -> StateName:
-        """Decide the observed state from candidates and history.
+    ) -> list[StateName]:
+        """Break the tie as far as priority and history can.
 
         Exactly one candidate confirms itself. With several,
         priority breaks the tie first: only candidates sharing the
         highest priority stay in the tie, whatever the values are,
-        before history and expectation are consulted. History then keeps
-        candidates reachable from ``last`` by a declared or
+        before history and expectation are consulted. History then
+        keeps candidates reachable from ``last`` by a declared or
         observed transition, or equal to ``last``; a single
-        expected destination among them wins, and a single survivor
-        becomes the observed state. Several expected destinations
-        matching at once stay ambiguous: the evidence itself does
-        not say which branch the world took.
+        expected destination among them wins, and a single
+        survivor becomes the observed state. Several expected
+        destinations matching at once stay ambiguous: the evidence
+        itself does not say which branch the world took. What
+        returns is who is still tied: empty, one, or several.
         """
-        if not cands:
-            raise Anomaly(
-                "unknown", "no detect() matched", near_misses=self.near_misses()
-            )
-        if len(cands) == 1:
-            return cands[0]
+        if len(cands) <= 1:
+            return list(cands)
         top = max(self.states[c].priority for c in cands)
-        cands = [c for c in cands if self.states[c].priority == top]
-        if len(cands) == 1:
-            return cands[0]
+        tied = [c for c in cands if self.states[c].priority == top]
+        if len(tied) == 1:
+            return tied
         reachable: set[StateName] = set()
         if last in self.states:
             transitions = self.states[last].transitions
@@ -301,37 +318,79 @@ class _Core:
                 reachable |= set(transitions)
             reachable |= {t for (f, t) in self._store.observed if f == last}
             reachable.add(last)
-        narrowed = [c for c in cands if c in reachable]
+        narrowed = [c for c in tied if c in reachable]
         expected_set = _expected_set(expected)
         favored = [c for c in narrowed if c in expected_set]
         if len(favored) == 1:
-            return favored[0]
+            return favored
         if len(narrowed) == 1:
-            return narrowed[0]
-        raise Anomaly(
-            "ambiguous",
-            f"candidates={cands} last={last}",
-            near_misses=self.near_misses(),
-        )
+            return narrowed
+        if len(favored) > 1:
+            return favored
+        return narrowed or tied
+
+    def decide(
+        self,
+        cands: list[StateName],
+        last: StateName | None,
+        expected: StateName | Iterable[StateName] | None,
+    ) -> StateName:
+        """Decide the observed state from candidates and history.
+
+        The surviving candidates of :meth:`_surviving_candidates`
+        read as the decision: none is an ``unknown`` anomaly, one
+        is the observed state, and several still tied is an
+        ``ambiguous`` anomaly naming who tied.
+        """
+        surviving = self._surviving_candidates(cands, last, expected)
+        if not surviving:
+            raise Anomaly(
+                "unknown", "no detect() matched", near_misses=self.near_misses()
+            )
+        if len(surviving) > 1:
+            raise Anomaly(
+                "ambiguous",
+                f"candidates={surviving} last={last}",
+                near_misses=self.near_misses(),
+            )
+        return surviving[0]
 
     def observation(
         self, run: _RunState, cands: list[StateName]
-    ) -> StateName | UnknownState:
+    ) -> _ObservationDecision:
         """Decide one cycle's observation, with unknown grace.
 
         A valid candidate closes any unknown episode and is decided
         normally. No candidate consumes one grace cycle and returns
         the :class:`UnknownState` declaration for the loop to report
-        once per episode; past the grace budget it raises the
-        ``unknown`` anomaly with the evidence. Zero grace raises on
-        the first unknown cycle.
+        once per episode; past the grace budget the turn earns the
+        ``unknown`` anomaly. Zero grace earns it on the first
+        unknown cycle. An ambiguous tie and a strict ``undeclared``
+        landing earn their anomalies the same way. Nothing raises
+        here: the loop reports the observation first, confirmed,
+        unknown, or ambiguous, and raises what it earned after.
         """
         if cands:
             if run.unknown_episode is not None:
                 self._close_unknown_episode(run)
-            current = self.decide(cands, run.last, run.expected)
-            self._validate_observed(run, current)
-            return current
+            surviving = tuple(self._surviving_candidates(cands, run.last, run.expected))
+            if len(surviving) > 1:
+                return _ObservationDecision(
+                    candidates=surviving,
+                    anomaly=Anomaly(
+                        "ambiguous",
+                        f"candidates={list(surviving)} last={run.last}",
+                        near_misses=self.near_misses(),
+                    ),
+                )
+            current = surviving[0]
+            try:
+                self._validate_observed(run, current)
+            except Anomaly as anomaly:
+                return _ObservationDecision(
+                    candidates=surviving, current=current, anomaly=anomaly
+                )
+            return _ObservationDecision(candidates=surviving, current=current)
         run.unknown_cycles += 1
         unknown = UnknownState(
             previous=run.last,
@@ -341,14 +400,17 @@ class _Core:
             evidence={k: dict(v) for k, v in self.evidence.items()},
             message=self._unknown_message(run),
         )
-        if run.unknown_episode is None:
-            run.unknown_episode = unknown
-        else:
-            run.unknown_episode = unknown
+        run.unknown_episode = unknown
         if run.unknown_cycles > self.unknown_grace_cycles:
             self._close_unknown_episode(run)
-            raise Anomaly("unknown", unknown.message, near_misses=self.near_misses())
-        return unknown
+            return _ObservationDecision(
+                candidates=(),
+                unknown=unknown,
+                anomaly=Anomaly(
+                    "unknown", unknown.message, near_misses=self.near_misses()
+                ),
+            )
+        return _ObservationDecision(candidates=(), unknown=unknown)
 
     def _validate_observed(self, run: _RunState, current: StateName) -> None:
         """Apply the strict contract to an observed destination.
