@@ -14,8 +14,8 @@ main { display: grid; grid-template-columns: 17rem 1fr; gap: 1rem; }
 .dot { display: inline-block; width: .6em; height: .6em;
        border-radius: 50%; background: #999; margin-right: .4em; }
 .dot.active { background: #2da44e; }
-#graph { height: min(52vh, 36rem); min-height: 22rem; width: 100%;
-         border: 1px solid #8888; border-radius: .5rem; }
+#graph { height: clamp(15rem, 42vh, 30rem); min-height: 15rem;
+         width: 100%; border: 1px solid #8888; border-radius: .5rem; }
 #graph-empty { opacity: .75; }
 .graph-legend { opacity: .75; font-size: .9em; }
 footer { opacity: .75; font-size: .9em; margin-top: 1rem; }

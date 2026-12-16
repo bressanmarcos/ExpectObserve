@@ -141,6 +141,17 @@ function graphElements(detail, latest) {
   const observed = latest ? latest.cycle.observed : null;
   const elements = [];
   const signature = [detail.run_id || ""];
+  const edges = [];
+  for (const edge of snapshot.transitions || []) {
+    // The wildcard is generic permission, not a destination.
+    if (edge.target === "*") continue;
+    edges.push({ ...edge, dynamic: false, label: edge.label || "" });
+  }
+  for (const edge of detail.dynamic_edges || []) {
+    edges.push({ ...edge, dynamic: true,
+                 label: "dynamic x" + edge.count });
+  }
+  const depths = stateDepths(states, edges);
   for (const state of states) {
     const priority = state.priority ?? 0;
     const bits = [state.name, "priority " + priority];
@@ -156,21 +167,12 @@ function graphElements(detail, latest) {
         id: "state:" + state.name,
         label: (state.label || state.name) + "\n" + bits.join(" - "),
         priority,
+        depth: depths.get(state.name) ?? 0,
       },
       classes: classes.join(" "),
     });
     signature.push(["state", state.name, state.label || "", priority,
                     Boolean(state.final), Boolean(state.handoff)]);
-  }
-  const edges = [];
-  for (const edge of snapshot.transitions || []) {
-    // The wildcard is generic permission, not a destination.
-    if (edge.target === "*") continue;
-    edges.push({ ...edge, dynamic: false, label: edge.label || "" });
-  }
-  for (const edge of detail.dynamic_edges || []) {
-    edges.push({ ...edge, dynamic: true,
-                 label: "dynamic x" + edge.count });
   }
   edges.forEach((edge, index) => {
     if (!names.has(edge.source) || !names.has(edge.target)) return;
@@ -187,6 +189,83 @@ function graphElements(detail, latest) {
                     edge.dynamic ? "dynamic" : edge.label]);
   });
   return { states, elements, signature: JSON.stringify(signature) };
+}
+
+
+// Breadth-first depth from the states nothing points at, so the
+// flow direction is known whatever the layout picks.
+function stateDepths(states, edges) {
+  const names = new Set(states.map((state) => state.name));
+  const outgoing = new Map(states.map((state) => [state.name, []]));
+  const incoming = new Set();
+  for (const edge of edges) {
+    if (!names.has(edge.source) || !names.has(edge.target)) continue;
+    outgoing.get(edge.source).push(edge.target);
+    if (edge.source !== edge.target) incoming.add(edge.target);
+  }
+  const roots = states.map((state) => state.name)
+    .filter((name) => !incoming.has(name));
+  const queue = (roots.length ? roots : states.slice(0, 1)
+    .map((state) => state.name)).map((name) => [name, 0]);
+  const depths = new Map();
+  while (queue.length) {
+    const [name, depth] = queue.shift();
+    if (depths.has(name)) continue;
+    depths.set(name, depth);
+    for (const target of outgoing.get(name) || []) {
+      queue.push([target, depth + 1]);
+    }
+  }
+  let deepest = Math.max(0, ...depths.values());
+  for (const state of states) {
+    if (!depths.has(state.name)) depths.set(state.name, ++deepest);
+  }
+  return depths;
+}
+
+// Breadthfirst has no orientation option. If depth runs down the
+// page instead of across it, swap the axes: flow reads left to
+// right by default.
+function orientLeftToRight() {
+  const nodes = graph.nodes();
+  if (nodes.length < 2) return;
+  let depthX = 0;
+  let depthY = 0;
+  let depthMean = 0;
+  let xMean = 0;
+  let yMean = 0;
+  nodes.forEach((node) => {
+    depthMean += node.data("depth") || 0;
+    xMean += node.position("x");
+    yMean += node.position("y");
+  });
+  depthMean /= nodes.length;
+  xMean /= nodes.length;
+  yMean /= nodes.length;
+  nodes.forEach((node) => {
+    const depth = (node.data("depth") || 0) - depthMean;
+    depthX += depth * (node.position("x") - xMean);
+    depthY += depth * (node.position("y") - yMean);
+  });
+  if (Math.abs(depthY) <= Math.abs(depthX)) return;
+  nodes.forEach((node) => {
+    const { x, y } = node.position();
+    node.position({ x: y, y: x });
+  });
+}
+
+// Size the canvas to the graph instead of the viewport, then fit
+// the whole graph with a margin: no giant empty canvas with the
+// nodes small in a corner.
+function fitGraph() {
+  const box = graph.elements().boundingBox({ includeLabels: true });
+  if (box.w > 0 && box.h > 0 && graphEl.clientWidth > 0) {
+    const wanted = graphEl.clientWidth * box.h / box.w + 64;
+    const height = Math.round(Math.min(560, Math.max(240, wanted)));
+    graphEl.style.height = height + "px";
+    graph.resize();
+  }
+  graph.fit(undefined, 32);
 }
 
 function renderGraph(detail, latest) {
@@ -212,8 +291,8 @@ function renderGraph(detail, latest) {
       elements,
       style: graphStyle(),
       layout: { name: "preset" },
-      minZoom: 0.2,
-      maxZoom: 2.5,
+      minZoom: 0.15,
+      maxZoom: 1.75,
       wheelSensitivity: 0.2,
     });
     graphSignature = null;
@@ -224,14 +303,15 @@ function renderGraph(detail, latest) {
     graph.layout({
       name: "breadthfirst",
       directed: true,
-      padding: 48,
-      spacingFactor: 1.65,
+      padding: 32,
+      spacingFactor: 1.25,
       avoidOverlap: true,
       nodeDimensionsIncludeLabels: true,
       animate: false,
-      fit: true,
+      fit: false,
     }).run();
-    graph.fit(undefined, 48);
+    orientLeftToRight();
+    fitGraph();
     graphSignature = signature;
     return;
   }

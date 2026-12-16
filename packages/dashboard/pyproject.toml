@@ -1,0 +1,50 @@
+[project]
+name = "expect-observe-dashboard"
+version = "0.4.0"
+description = "Watch ExpectObserve machines run, from a local web page."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcos Bressan" }]
+keywords = ["state-machine", "dashboard", "observability"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+# The reporter consumes on_cycle and MachineSnapshot, both core
+# surface; versions move together, so the pin stays in one minor.
+dependencies = ["expect-observe>=0.4,<0.5"]
+
+[project.urls]
+Homepage = "https://github.com/bressanmarcos/ExpectObserve"
+Repository = "https://github.com/bressanmarcos/ExpectObserve"
+Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+# Page files keep their own extensions; ship them in both wheel
+# and sdist alongside the Python modules.
+artifacts = ["src/expect_observe_dashboard/assets/*"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/expect_observe_dashboard"]
+
+[tool.hatch.build.targets.sdist]
+# The source distribution carries only what building the wheel
+# needs: no tests, docs, examples, or repository tooling.
+only-include = ["src", "pyproject.toml", "README.md", "LICENSE"]
+
+[tool.uv.sources]
+expect-observe = { workspace = true }

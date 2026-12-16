@@ -13,9 +13,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and wildcard permission as a `"*"` target, plus mode, perpetual
   flag, and near-miss sensitivity. No state instance travels with
   it, so consumers of the definition never know the machine.
-- Dashboard in its own package, `expect_observe_dashboard`,
-  installed with the `dashboard` extra; its Python code is
-  standard library only like the core.
+- Dashboard in its own distribution, `expect-observe-dashboard`
+  (`packages/dashboard/` in the same repository), so the core
+  wheel carries no page files or vendored graph library. The
+  `dashboard` extra is a real dependency on it, versions move
+  together, and one release tag publishes both. Its Python code
+  is standard library only like the core.
   `python -m expect_observe_dashboard` serves a
   local page listing executions, drawing the declared graph with
   the latest observed state lit, deriving dynamic edges from the
@@ -31,11 +34,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   into its run. Executions live in bounded server memory. The
   page ships as files with their own extensions,
   `assets/index.html`, `assets/index.css`, and `assets/index.js`,
-  in both wheel and sdist. The graph is laid out by Cytoscape.js
-  3.35.1, vendored with its MIT license for offline use and no
-  CDN, with a directed `breadthfirst` layout, the latest observed
-  state lit, final states double-bordered, priority written on
-  every state, and dynamic edges dashed.
+  in the dashboard wheel and sdist. The graph is laid out by
+  Cytoscape.js 3.35.1, vendored with its MIT license for offline
+  use and no CDN, with a directed `breadthfirst` layout running
+  left to right, the canvas sized to the graph and fitted to it
+  with a margin, the latest observed state lit, final states
+  double-bordered, priority written on every state, and dynamic
+  edges dashed.
 
 ## [0.4.0]
 

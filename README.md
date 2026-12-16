@@ -178,6 +178,9 @@ pip install expect-observe
 Or with uv: `uv add expect-observe`
 
 Distribution: `expect-observe`. Import package: `expect_observe`.
+The dashboard is a separate distribution,
+`expect-observe-dashboard`, so the base install stays small:
+`pip install "expect-observe[dashboard]"` brings both.
 
 ## Learn
 
@@ -234,4 +237,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 MIT, see [LICENSE](LICENSE). The dashboard vendors
 [Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
 under its MIT license, included beside the vendored file in
-`src/expect_observe_dashboard/assets/`.
+`packages/dashboard/src/expect_observe_dashboard/assets/`.

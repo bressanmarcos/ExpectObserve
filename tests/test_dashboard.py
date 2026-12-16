@@ -248,6 +248,7 @@ def test_server_serves_page_and_assets() -> None:
             style = response.read().decode()
             assert response.headers.get_content_type() == "text/css"
         assert "#graph" in style
+        assert "clamp(15rem, 42vh, 30rem)" in style
         assert ".graph-legend" in style
         with urllib.request.urlopen(
             f"{server.url}/assets/index.js", timeout=5
@@ -258,6 +259,9 @@ def test_server_serves_page_and_assets() -> None:
         assert "getJson" in script
         assert "renderGraph" in script
         assert 'name: "breadthfirst"' in script
+        assert "orientLeftToRight" in script
+        assert "fitGraph" in script
+        assert "graph.fit(undefined, 32)" in script
         assert '"priority " + priority' in script
         assert "edge.dynamic" in script
         assert "Near misses" in script

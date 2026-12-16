@@ -7,18 +7,21 @@ cycle with its evidence, candidates, outcome, and detector times.
 Several machines can report to one server, from one process or
 many.
 
-It lives in its own package, `expect_observe_dashboard`. The
-Python code is standard library only like the core. The page is
-plain files with their own extensions, `assets/index.html`,
+It lives in its own distribution, `expect-observe-dashboard`, in
+`packages/dashboard/` of the same repository, so installing the
+core alone carries no page files and no vendored graph library.
+The Python code is standard library only like the core. The page
+is plain files with their own extensions, `assets/index.html`,
 `assets/index.css`, and `assets/index.js`, served by the dashboard
 server. Its graph uses
 [Cytoscape.js](https://js.cytoscape.org/) 3.35.1, vendored as
 `assets/cytoscape.min.js` with its MIT license beside it, so the
-page works offline and loads nothing from a CDN. Install it with
-the extra that names it:
+page works offline and loads nothing from a CDN. Install the
+distribution itself, or the core extra that depends on it:
 
 ```bash
-pip install "expect-observe[dashboard]"
+pip install expect-observe-dashboard
+# or: pip install "expect-observe[dashboard]"
 python -m expect_observe_dashboard
 ```
 
@@ -117,8 +120,9 @@ configured near-miss sensitivity.
   handoff marks, declared transitions with their labels; or
   observed only, derived from cycles when no snapshot was
   reported. Cytoscape.js lays it out with its directed
-  `breadthfirst` layout, distributing states and separating edge
-  labels instead of placing states in one row. The latest
+  `breadthfirst` layout, flow running left to right, the canvas
+  sized to the graph and fitted to the whole graph with a margin
+  instead of a fixed tall box. The latest
   observed state is lit green, final states carry a double
   border, and priority is written on every state. Refreshing the
   current cycle does not reset layout, pan, or zoom.
