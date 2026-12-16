@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0]
+
 - `on_observe` on `run()` and `resume()`: every observation
   reports one frozen `Observation` with the surviving
   candidates, evidence, expectation, and near misses, after the

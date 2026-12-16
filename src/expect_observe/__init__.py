@@ -155,7 +155,7 @@ __all__ = [
     "get_runtime",
 ]
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 logger = logging.getLogger(__name__)
 """Library logger: unknown episodes warn here without a callback."""
