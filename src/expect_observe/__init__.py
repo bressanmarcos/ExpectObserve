@@ -75,11 +75,13 @@ serializable data with no state instance in it. Tests, diagrams,
 auditors, and watchers consume that value without knowing the
 machine, and the machine knows none of them.
 
-Passing ``on_observe`` to ``run()`` or ``resume()`` reports each
-confirmed observation as a frozen :class:`Observation` after the
-state is inferred and before ``act()`` runs, for a watcher that
-should not wait for the cycle to finish. Unknown and ambiguous
-turns confirm no state and report no observation.
+Passing ``on_observe`` to ``run()`` or ``resume()`` reports every
+observation as a frozen :class:`Observation` after the evidence
+is decided and before ``act()`` runs, for a watcher that should
+not wait for the cycle to finish. The surviving candidates say
+which turn it was: none is unknown, one is the confirmed state,
+and several still tied is ambiguous, with evidence and near
+misses attached either way.
 
 Passing ``on_cycle`` to ``run()`` or ``resume()`` reports every
 turn of the loop as a frozen :class:`Cycle`: observed state,
@@ -120,6 +122,7 @@ from expect_observe.types import (
     Mode,
     NearMiss,
     Observation,
+    ObservationKind,
     ObservedEvidence,
     Outcome,
     Paused,
@@ -148,6 +151,7 @@ __all__ = [
     "NearMiss",
     "NoActiveRun",
     "Observation",
+    "ObservationKind",
     "ObservedEvidence",
     "Outcome",
     "Paused",

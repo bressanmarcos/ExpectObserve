@@ -482,16 +482,18 @@ class Machine(_MachineBase):
         self,
         on_observe: Callable[[Observation], None] | None,
         run: _RunState,
-        current: StateName,
-        candidates: list[StateName],
+        candidates: tuple[StateName, ...],
     ) -> None:
-        """Hand one confirmed observation to the callback, pre-act.
+        """Hand one observation to the callback, pre-act.
 
-        Only when the caller passed ``on_observe`` is anything
-        copied or built. A callback that raises ends the run,
-        like ``on_cycle``: a watcher failing silently is worse
-        than a run failing loudly, and the action never runs on
-        a cycle whose observation could not be reported.
+        Every observation reports, confirmed, unknown, or
+        ambiguous: the surviving candidates say which, and the
+        evidence and near misses travel either way. Only when the
+        caller passed ``on_observe`` is anything copied or built.
+        A callback that raises ends the run, like ``on_cycle``: a
+        watcher failing silently is worse than a run failing
+        loudly, and the action never runs on a cycle whose
+        observation could not be reported.
         """
         if on_observe is None:
             return
@@ -499,12 +501,12 @@ class Machine(_MachineBase):
             Observation(
                 machine=self.name,
                 cycle=run.cycles,
-                observed=current,
-                candidates=tuple(candidates),
+                candidates=candidates,
                 evidence={
                     name: dict(checks) for name, checks in self._core.evidence.items()
                 },
-                expected=run.cycle_expected or None,
+                expected=run.expected,
+                near_misses=self._core.near_misses(),
             )
         )
 
@@ -686,17 +688,22 @@ class Machine(_MachineBase):
                 callback that raises ends the run and is never
                 retried.
             on_observe: Optional callback invoked once per
-                confirmed observation with the frozen
-                :class:`Observation`, after the state is inferred
-                and before ``act()`` runs, so a watcher shows the
-                current state without waiting for the cycle to
-                finish. It fires for final and stopped cycles too,
-                and before reobservation, which may still abort
-                the action when the state is already gone. Unknown
-                and ambiguous turns confirm no state and report no
-                observation. Without a callback nothing is copied
-                or built. A callback that raises ends the run
-                before the action, like ``on_cycle``.
+                observation with the frozen :class:`Observation`,
+                after the evidence is decided and before ``act()``
+                runs, so a watcher shows the current state, or the
+                lack of one, without waiting for the cycle to
+                finish. Every turn reports: the surviving
+                candidates say which, none for unknown, one for
+                the confirmed state, several still tied for
+                ambiguous, with evidence and near misses attached
+                either way, and ``kind`` and ``observed`` derived
+                from the candidates. It fires for final and
+                stopped cycles too, before reobservation, which
+                may still abort the action when the state is
+                already gone, and before an anomaly the turn
+                earned is raised. Without a callback nothing is
+                copied or built. A callback that raises ends the
+                run before the action, like ``on_cycle``.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -859,27 +866,27 @@ class Machine(_MachineBase):
                         record.evidence = {
                             name: dict(checks) for name, checks in core.evidence.items()
                         }
-                    try:
-                        observed = core.observation(run, candidates)
-                    except Anomaly as e:
+                    decision = core.observation(run, candidates)
+                    if record is not None:
+                        record.observed = decision.current
+                    self._emit_observation(on_observe, run, decision.candidates)
+                    if decision.anomaly is not None:
                         self._emit_cycle(on_cycle, record)
                         if on_anomaly:
-                            on_anomaly(e)
-                        raise
-                    if isinstance(observed, UnknownState):
+                            on_anomaly(decision.anomaly)
+                        raise decision.anomaly
+                    if decision.unknown is not None:
                         self._emit_cycle(on_cycle, record)
-                        if observed.cycles == 1:
+                        if decision.unknown.cycles == 1:
                             if on_unknown is not None:
-                                on_unknown(observed)
+                                on_unknown(decision.unknown)
                             else:
-                                logger.warning("%s", observed.message)
+                                logger.warning("%s", decision.unknown.message)
                         sleep(poll)
                         continue
-                    current = observed
-                    if record is not None:
-                        record.observed = current
+                    current = decision.current
+                    assert current is not None  # confirmed: one candidate
                     core.observe_decision(run, current)
-                    self._emit_observation(on_observe, run, current, candidates)
                     finished = core.pre_act(run, current, ctx, should_stop)
                     if finished is not None:
                         self._emit_cycle(on_cycle, record)

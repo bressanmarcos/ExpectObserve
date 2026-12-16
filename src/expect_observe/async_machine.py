@@ -224,15 +224,15 @@ class AsyncMachine(_MachineBase):
         self,
         on_observe: Callable[[Observation], Awaitable[None]] | None,
         run: _RunState,
-        current: StateName,
-        candidates: list[StateName],
+        candidates: tuple[StateName, ...],
     ) -> None:
-        """Hand one confirmed observation to the callback, pre-act.
+        """Hand one observation to the callback, pre-act.
 
-        The async twin of the sync helper: only when the caller
-        passed ``on_observe`` is anything copied or built, and a
-        callback that raises ends the run before the action,
-        like ``on_cycle``.
+        The async twin of the sync helper: every observation
+        reports, confirmed, unknown, or ambiguous, only when the
+        caller passed ``on_observe`` is anything copied or built,
+        and a callback that raises ends the run before the
+        action, like ``on_cycle``.
         """
         if on_observe is None:
             return
@@ -240,12 +240,12 @@ class AsyncMachine(_MachineBase):
             Observation(
                 machine=self.name,
                 cycle=run.cycles,
-                observed=current,
-                candidates=tuple(candidates),
+                candidates=candidates,
                 evidence={
                     name: dict(checks) for name, checks in self._core.evidence.items()
                 },
-                expected=run.cycle_expected or None,
+                expected=run.expected,
+                near_misses=self._core.near_misses(),
             )
         )
 
@@ -365,13 +365,13 @@ class AsyncMachine(_MachineBase):
                 copied, or built. A callback that raises ends the
                 run and is never retried.
             on_observe: Optional async callback invoked once per
-                confirmed observation with the frozen
-                :class:`Observation`, awaited after the state is
-                inferred and before ``act()`` runs, as in
-                :meth:`Machine.run`. Unknown and ambiguous turns
-                report no observation. Without it nothing is
-                copied or built; a callback that raises ends the
-                run before the action.
+                observation with the frozen :class:`Observation`,
+                awaited after the evidence is decided and before
+                ``act()`` runs, as in :meth:`Machine.run`. Every
+                turn reports, unknown and ambiguous included,
+                with the surviving candidates saying which.
+                Without it nothing is copied or built; a callback
+                that raises ends the run before the action.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -515,27 +515,27 @@ class AsyncMachine(_MachineBase):
                         record.evidence = {
                             name: dict(checks) for name, checks in core.evidence.items()
                         }
-                    try:
-                        observed = core.observation(run, candidates)
-                    except Anomaly as e:
+                    decision = core.observation(run, candidates)
+                    if record is not None:
+                        record.observed = decision.current
+                    await self._emit_observation(on_observe, run, decision.candidates)
+                    if decision.anomaly is not None:
                         await self._emit_cycle(on_cycle, record)
                         if on_anomaly:
-                            on_anomaly(e)
-                        raise
-                    if isinstance(observed, UnknownState):
+                            on_anomaly(decision.anomaly)
+                        raise decision.anomaly
+                    if decision.unknown is not None:
                         await self._emit_cycle(on_cycle, record)
-                        if observed.cycles == 1:
+                        if decision.unknown.cycles == 1:
                             if on_unknown is not None:
-                                await on_unknown(observed)
+                                await on_unknown(decision.unknown)
                             else:
-                                logger.warning("%s", observed.message)
+                                logger.warning("%s", decision.unknown.message)
                         await sleep(poll)
                         continue
-                    current = observed
-                    if record is not None:
-                        record.observed = current
+                    current = decision.current
+                    assert current is not None  # confirmed: one candidate
                     core.observe_decision(run, current)
-                    await self._emit_observation(on_observe, run, current, candidates)
                     finished = core.pre_act(run, current, ctx, should_stop)
                     if finished is not None:
                         await self._emit_cycle(on_cycle, record)
