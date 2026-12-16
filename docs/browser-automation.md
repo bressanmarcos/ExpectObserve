@@ -162,6 +162,76 @@ turns it off everywhere. A state setting wins over the machine: a
 state with `reobserve_before_act = True` reobserves even when the
 machine turned it off, and `None`, the default, inherits.
 
+## A modal over any page
+
+A cookie banner, language picker, or login wall can open over any
+screen, and the screen underneath still matches its detector. Give
+the modal higher `priority`: when several states match at once,
+the highest priority wins before history and expectation, so the
+modal is the observed state and the page below needs no check
+excluding it.
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class Page(State):
+    name = "page"
+    transitions = {"done": "finished"}
+
+    def detect(self, page):
+        return page["screen"] == "page"
+
+    def act(self, page, ctx):
+        page["screen"] = "done"
+        return Expect("done")
+
+
+class CookieBanner(State):
+    name = "cookie_banner"
+    priority = 10
+
+    def detect(self, page):
+        return page["banner"]
+
+    def act(self, page, ctx):
+        # Playwright: page.locator("#cookie-accept").click()
+        # Selenium: driver.find_element(By.ID, "cookie-accept").click()
+        page["banner"] = False
+        return None
+
+
+class Done(State):
+    name = "done"
+    final = True
+
+    def detect(self, page):
+        return page["screen"] == "done"
+
+
+machine = Machine("shop", states=[Page(), CookieBanner(), Done()], mode="strict")
+page = {"screen": "page", "banner": True}
+print(machine.run(page, ctx={}, poll=0).state)
+```
+
+Closing the modal returns `None`: the action was self-contained,
+nothing is expected, and the next cycle observes whatever reality
+is underneath with no bias.
+
+Only the ordering matters. No value is special, negative values
+are allowed, and shifting every priority by the same amount
+changes nothing: `priority = 1` over the default `0` is the same
+effect as `10` over `0`, and a background state that should lose
+to every default state matching beside it takes a negative value.
+In strict mode, crossing priority needs no declared edge, because
+a higher-priority state can interrupt any lower-priority state and
+return to any of them, while moving between states of equal
+priority keeps the declared-edge contract. Diagrams draw states
+above the lowest priority present as dashed side nodes instead of
+an edge to every state. Use distinct priorities only where
+precedence should differ: giving an ordinary state its own
+priority also dispenses with its edges across priority.
+
 ## Click the element, not the coordinates
 
 Reobservation shrinks the race. Programmatic clicks remove most of

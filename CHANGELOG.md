@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- `priority` on a state: only the ordering matters, negatives
+  allowed and no value special. The highest priority wins the tie
+  before history and expectation, crossing priority dispenses
+  with declared edges in strict mode while equal priority does
+  not, and states above the lowest priority draw as dashed side
+  nodes in diagrams.
+
 ## [0.1.0]
 
 First public release.

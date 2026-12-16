@@ -7,7 +7,9 @@ and unknown episodes from the store draw dashed. A `"*"` wildcard
 transition, generic permission to reach any valid state, draws once
 as a dashed edge to an "any state" node, never as an edge to every
 state it permits; a named transition beside it keeps its own edge
-and label.
+and label. Priority is only an ordering: states above the lowest
+priority present draw as dashed side nodes with every priority
+named, never with an edge to every state they can interrupt.
 
 ```python
 from expect_observe import Machine, State
@@ -57,6 +59,7 @@ each `transitions` value labels its edge.
 | `handoff` | `False` | `Done()` here pauses instead of ending. |
 | `need` | `""`, required if `handoff` | What the caller must supply. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
+| `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing priority dispenses with declared edges in strict mode, equal priority does not. |
 
 ## Machine
 

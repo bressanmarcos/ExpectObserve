@@ -10,7 +10,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from expect_observe.state import _StateDefinition, transition_allows
+from expect_observe.state import (
+    _StateDefinition,
+    crosses_priority,
+    transition_allows,
+)
 from expect_observe.types import ObservedEntry
 
 
@@ -29,7 +33,9 @@ class _Store:
         entry = self.observed.get(key, {"count": 0})
         entry["count"] += 1
         entry["last_seen"] = time.time()
-        entry["dynamic"] = not transition_allows(states[src], dst)
+        entry["dynamic"] = not transition_allows(
+            states[src], dst
+        ) and not crosses_priority(states, src, dst)
         self.observed[key] = entry
         self.save()
 

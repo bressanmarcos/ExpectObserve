@@ -9,7 +9,12 @@ from typing import Any
 from expect_observe import diagrams
 from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
 from expect_observe.runtime import Runtime
-from expect_observe.state import WILDCARD, _StateDefinition, transition_allows
+from expect_observe.state import (
+    WILDCARD,
+    _StateDefinition,
+    crosses_priority,
+    transition_allows,
+)
 from expect_observe.store import _Store
 from expect_observe.types import (
     Detection,
@@ -194,16 +199,23 @@ class _Core:
     ) -> str:
         """Decide the observed state from candidates and history.
 
-        Exactly one candidate confirms itself. With several, history
-        breaks the tie: candidates reachable from ``last`` by a
-        declared or observed transition, or equal to ``last``, are
-        kept; a single expected destination among them wins, and a
-        single survivor becomes the observed state. Several expected
-        destinations matching at once stay ambiguous: the evidence
-        itself does not say which branch the world took.
+        Exactly one candidate confirms itself. With several,
+        priority breaks the tie first: only candidates sharing the
+        highest priority stay in the tie, whatever the values are,
+        before history and expectation are consulted. History then keeps
+        candidates reachable from ``last`` by a declared or
+        observed transition, or equal to ``last``; a single
+        expected destination among them wins, and a single survivor
+        becomes the observed state. Several expected destinations
+        matching at once stay ambiguous: the evidence itself does
+        not say which branch the world took.
         """
         if not cands:
             raise Anomaly("unknown", "no detect() matched")
+        if len(cands) == 1:
+            return cands[0]
+        top = max(self.states[c].priority for c in cands)
+        cands = [c for c in cands if self.states[c].priority == top]
         if len(cands) == 1:
             return cands[0]
         reachable: set[str] = set()
@@ -268,11 +280,14 @@ class _Core:
         expected set and the origin state's declared transitions is
         ``undeclared``. A wildcard transition declares generic
         permission, so any valid destination it covers is accepted.
-        Staying put and declared branches are accepted even when the
-        expectation is not confirmed. After ``None`` there is no
-        expectation, so any destination is accepted. Lenient mode
-        records dynamic transitions and follows reality, so it never
-        raises here.
+        Crossing priority dispenses with the declared edge: a
+        higher-priority state can interrupt any lower-priority
+        state and return to any of them, while equal priority
+        keeps the contract. Staying put and declared branches
+        are accepted even when the expectation is not confirmed.
+        After ``None`` there is no expectation, so any destination
+        is accepted. Lenient mode records dynamic transitions and
+        follows reality, so it never raises here.
         """
         if self.mode != "strict" or run.expected is None:
             return
@@ -282,6 +297,8 @@ class _Core:
         if current in run.expected:
             return
         if transition_allows(self.states[origin], current):
+            return
+        if crosses_priority(self.states, origin, current):
             return
         raise Anomaly(
             "undeclared",
@@ -461,7 +478,11 @@ class _Core:
                             "undeclared",
                             f"{current} -> {target} is not a state in this machine",
                         )
-                    if target != current and not transition_allows(state, target):
+                    if (
+                        target != current
+                        and not transition_allows(state, target)
+                        and not crosses_priority(self.states, current, target)
+                    ):
                         raise Anomaly(
                             "undeclared",
                             f"{current} -> {target} is not declared",

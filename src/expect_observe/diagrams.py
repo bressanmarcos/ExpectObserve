@@ -4,7 +4,11 @@ Mermaid, DOT, and a dependency-free SVG, all deterministic and
 built from the same edge sets: declared transitions solid, observed
 undeclared ones dashed, unknown episodes as a dashed node. A
 wildcard transition draws once, as a dashed edge to an "any state"
-node, never as an edge to every state it permits.
+node, never as an edge to every state it permits. Priority is
+only an ordering: states above the lowest priority present draw
+as dashed side nodes, never with an edge to every state they can
+interrupt or return to, and a transition crossing priority is
+never dynamic.
 """
 
 from html import escape
@@ -12,6 +16,7 @@ from html import escape
 from expect_observe.state import (
     WILDCARD,
     _StateDefinition,
+    crosses_priority,
     transition_allows,
     transition_label,
 )
@@ -33,7 +38,9 @@ def edges(
     wildcard is generic permission, not a destination, so it is not
     an edge here and never expands into one edge per state; the
     renderers draw it once against an "any state" node. An observed
-    transition the wildcard permits is declared, not dynamic.
+    transition the wildcard permits is declared, not dynamic, and
+    neither is one crossing priority, which needs no
+    declared edge.
 
     Returns:
         A pair of edge sets: declared and expected transitions
@@ -53,8 +60,28 @@ def edges(
         if v.get("dynamic")
         and k[0] in states
         and not transition_allows(states[k[0]], k[1])
+        and not crosses_priority(states, k[0], k[1])
     }
     return static, dynamic - static
+
+
+def _higher_priority_states(
+    states: dict[str, _StateDefinition],
+) -> list[_StateDefinition]:
+    """States above the lowest priority, in definition order.
+
+    The lowest priority present is the comparison point, whatever
+    its value, so shifting every priority changes no drawing.
+    """
+    if not states:
+        return []
+    lowest_priority = min(s.priority for s in states.values())
+    return [s for s in states.values() if s.priority > lowest_priority]
+
+
+def _uses_priority(states: dict[str, _StateDefinition]) -> bool:
+    """Report whether more than one priority is present."""
+    return len({s.priority for s in states.values()}) > 1
 
 
 def _wildcard_sources(
@@ -114,6 +141,13 @@ def to_mermaid(
             lines.append(f'    state "{s.label}" as {s.name}')
         for check in s.checks:
             lines.append(f"    note right of {s.name}: {check}")
+    higher_priority = _higher_priority_states(states)
+    if higher_priority:
+        lines.append("    classDef priority stroke-dasharray: 5 5")
+        for s in higher_priority:
+            lines.append(f"    class {s.name} priority")
+        for s in states.values():
+            lines.append(f"    note right of {s.name}: priority {s.priority}")
     for src, dst in sorted(static):
         label = _edge_label(states, src, dst)
         suffix = f" : {label}" if label else ""
@@ -152,9 +186,24 @@ def to_dot(
     """
     static, dynamic = edges(states, observed, expected)
     lines = [f'digraph "{name}" {{', "    rankdir=LR;"]
+    higher_priority_names = {s.name for s in _higher_priority_states(states)}
     for s in states.values():
+        if s.name in higher_priority_names:
+            lines.append(
+                f"    {s.name} [shape=box, style=dashed, "
+                f'label="{_dot_label(s.label or s.name)} '
+                f'(priority {s.priority})"];'
+            )
+            continue
         shape = "doublecircle" if s.final else "circle"
-        lines.append(f"    {s.name} [shape={shape}];")
+        if _uses_priority(states):
+            lines.append(
+                f"    {s.name} [shape={shape}, "
+                f'label="{_dot_label(s.label or s.name)} '
+                f'(priority {s.priority})"];'
+            )
+        else:
+            lines.append(f"    {s.name} [shape={shape}];")
     for src, dst in sorted(static):
         label = _edge_label(states, src, dst)
         suffix = f' [label="{_dot_label(label)}"]' if label else ""
@@ -198,22 +247,41 @@ def to_svg(
         The SVG document.
     """
     static, dynamic = edges(states, observed, expected)
-    layers = _layers(states, static | dynamic)
+    higher_priority = _higher_priority_states(states)
+    higher_priority_names = {s.name for s in higher_priority}
+    lowest_priority = {
+        n: s for n, s in states.items() if n not in higher_priority_names
+    }
+    lowest_priority_edges = {
+        (src, dst)
+        for src, dst in static | dynamic
+        if src in lowest_priority and dst in lowest_priority
+    }
+    layers = _layers(lowest_priority, lowest_priority_edges) if lowest_priority else []
     pos: dict[str, tuple[int, int]] = {}
     for depth, names in enumerate(layers):
         for i, name in enumerate(names):
             pos[name] = (110 + depth * 210, 90 + i * 110)
+    # Higher-priority states sit in a dashed side column, never
+    # wired to every state they can interrupt.
+    for i, s in enumerate(higher_priority):
+        pos[s.name] = (110 + len(layers) * 210, 90 + i * 110)
     any_ids = _any_state_ids(states)
-    extra_columns = (1 if any_ids else 0) + (1 if store.unknown_episodes else 0)
-    width = 110 + (len(layers) + extra_columns) * 210
+    side_columns = (
+        (1 if higher_priority else 0)
+        + (1 if any_ids else 0)
+        + (1 if store.unknown_episodes else 0)
+    )
+    width = 110 + (len(layers) + side_columns) * 210
+    any_column = len(layers) + (1 if higher_priority else 0)
     for i, node in enumerate(any_ids.values()):
-        pos[node] = (110 + len(layers) * 210, 90 + i * 110)
+        pos[node] = (110 + any_column * 210, 90 + i * 110)
     if store.unknown_episodes:
-        column = len(layers) + (1 if any_ids else 0)
+        column = any_column + (1 if any_ids else 0)
         pos["unknown_observed"] = (110 + column * 210, 90)
     rows = max(
         [len(layer) for layer in layers]
-        + [len(any_ids), 1 if store.unknown_episodes else 0]
+        + [len(higher_priority), len(any_ids), 1 if store.unknown_episodes else 0]
     )
     height = 90 + rows * 110
     out = [
@@ -270,10 +338,11 @@ def to_svg(
         w = max(120, len(name) * 9 + 24)
         fill = "#e8f5e9" if s.final else "#e3f2fd"
         stroke = "#2e7d32" if s.final else "#1565c0"
+        dash = ' stroke-dasharray="6,4"' if name in higher_priority_names else ""
         out.append(
             f'<rect x="{x - w // 2}" y="{y - 24}" width="{w}" '
             f'height="48" rx="14" fill="{fill}" '
-            f'stroke="{stroke}" stroke-width="2"/>'
+            f'stroke="{stroke}" stroke-width="2"{dash}/>'
         )
         if s.final:
             out.append(
@@ -285,9 +354,16 @@ def to_svg(
             f'<text x="{x}" y="{y + 5}" font-size="14" '
             f'text-anchor="middle">{escape(s.label or name)}</text>'
         )
+        if _uses_priority(states):
+            out.append(
+                f'<text x="{x}" y="{y + 42}" font-size="10" '
+                f'text-anchor="middle" fill="#666">'
+                f"priority {s.priority}</text>"
+            )
+        check_offset = 57 if _uses_priority(states) else 42
         for i, check in enumerate(s.checks):
             out.append(
-                f'<text x="{x}" y="{y + 42 + i * 15}" '
+                f'<text x="{x}" y="{y + check_offset + i * 15}" '
                 f'font-size="10" text-anchor="middle" '
                 f'fill="#666">✓ {escape(check)}</text>'
             )
