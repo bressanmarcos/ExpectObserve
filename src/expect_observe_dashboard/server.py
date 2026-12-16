@@ -1,0 +1,378 @@
+"""Dashboard server: standard library only, memory only.
+
+Executions arrive as batches of cycle envelopes from a reporter.
+The server keeps a bounded number of executions and cycles, derives
+dynamic edges from the observed flow, and serves one page that
+lists executions, draws the declared graph with the latest
+observed state lit, and shows the current cycle. It listens on
+localhost by default: state and check names come from the watched
+application and say more than an open network should hear.
+"""
+
+import json
+import threading
+import time
+import urllib.parse
+from collections import deque
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from expect_observe_dashboard.page import PAGE_CSS, PAGE_HTML, PAGE_JS
+
+_MAX_BODY = 5_000_000
+"""Largest accepted batch body, in bytes."""
+
+
+@dataclass
+class _Run:
+    """One execution as the server holds it."""
+
+    run_id: str
+    machine: str
+    snapshot: dict[str, Any] | None = None
+    cycles: deque[dict[str, Any]] = field(default_factory=deque)
+    started_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    closed: bool = False
+    dropped: int = 0
+    last_seq: int = 0
+    dynamic: dict[tuple[str, str], int] = field(default_factory=dict)
+    expected_edges: set[tuple[str, str]] = field(default_factory=set)
+
+
+class DashboardStore:
+    """Bounded in-memory store of reported executions.
+
+    Args:
+        max_runs: Most executions kept. A new execution beyond the
+            bound evicts the least recently updated one.
+        max_cycles_per_run: Most cycle envelopes kept per execution.
+            Older cycles fall off; the graph and the current cycle
+            only need the recent end.
+        active_window: Seconds without a batch after which an
+            execution that never closed reads as ended.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_runs: int = 50,
+        max_cycles_per_run: int = 1000,
+        active_window: float = 10.0,
+    ) -> None:
+        """Create an empty store with the given bounds."""
+        if max_runs < 1:
+            raise ValueError("max_runs must be at least 1")
+        if max_cycles_per_run < 1:
+            raise ValueError("max_cycles_per_run must be at least 1")
+        if active_window <= 0:
+            raise ValueError("active_window must be positive")
+        self._max_runs = max_runs
+        self._max_cycles = max_cycles_per_run
+        self._active_window = active_window
+        self._runs: dict[str, _Run] = {}
+        self._lock = threading.Lock()
+
+    def ingest(self, run_id: str, payload: dict[str, Any]) -> int:
+        """Accept one reporter batch. Returns cycles accepted.
+
+        Raises:
+            ValueError: If the payload shape is not a batch.
+        """
+        cycles = payload.get("cycles", [])
+        if not isinstance(cycles, list):
+            raise ValueError("cycles must be a list")
+        snapshot = payload.get("snapshot")
+        if snapshot is not None and not isinstance(snapshot, dict):
+            raise ValueError("snapshot must be an object or null")
+        machine = payload.get("machine")
+        if not isinstance(machine, str) or not machine:
+            raise ValueError("machine must be a non-empty string")
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                run = _Run(run_id=run_id, machine=machine)
+                run.cycles = deque(maxlen=self._max_cycles)
+                self._runs[run_id] = run
+                self._evict()
+            run.machine = machine
+            if snapshot is not None:
+                run.snapshot = snapshot
+            dropped = payload.get("dropped", 0)
+            if isinstance(dropped, int) and not isinstance(dropped, bool):
+                run.dropped = max(run.dropped, dropped)
+            accepted = 0
+            for envelope in cycles:
+                if self._accept(run, envelope):
+                    accepted += 1
+            if payload.get("closed") is True:
+                run.closed = True
+            run.updated_at = time.time()
+            return accepted
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        """Summaries of every kept execution, freshest first."""
+        with self._lock:
+            runs = sorted(
+                self._runs.values(), key=lambda run: run.updated_at, reverse=True
+            )
+            return [self._summary(run) for run in runs]
+
+    def detail(self, run_id: str) -> dict[str, Any] | None:
+        """Snapshot, cycles, and dynamic edges of one execution."""
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                return None
+            detail = self._summary(run)
+            detail["snapshot"] = run.snapshot
+            detail["cycles"] = list(run.cycles)
+            detail["dynamic_edges"] = [
+                {"source": source, "target": target, "count": count}
+                for (source, target), count in sorted(run.dynamic.items())
+            ]
+            return detail
+
+    def _evict(self) -> None:
+        """Drop least recently updated executions beyond the bound."""
+        while len(self._runs) > self._max_runs:
+            oldest = min(self._runs.values(), key=lambda run: run.updated_at)
+            del self._runs[oldest.run_id]
+
+    def _summary(self, run: _Run) -> dict[str, Any]:
+        """One execution summary as the page lists it."""
+        latest = run.cycles[-1]["cycle"] if run.cycles else {}
+        return {
+            "run_id": run.run_id,
+            "machine": run.machine,
+            "active": not run.closed
+            and time.time() - run.updated_at <= self._active_window,
+            "closed": run.closed,
+            "started_at": run.started_at,
+            "updated_at": run.updated_at,
+            "cycle_count": len(run.cycles),
+            "last_observed": latest.get("observed"),
+            "dropped": run.dropped,
+        }
+
+    def _accept(self, run: _Run, envelope: Any) -> bool:
+        """Append one envelope, deriving edges from the flow."""
+        if not isinstance(envelope, dict):
+            return False
+        seq = envelope.get("seq")
+        cycle = envelope.get("cycle")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return False
+        if not isinstance(cycle, dict) or seq <= run.last_seq:
+            return False
+        previous = run.cycles[-1] if run.cycles else None
+        run.cycles.append(envelope)
+        if previous is not None and seq == run.last_seq + 1:
+            self._derive(run, previous["cycle"], cycle)
+        run.last_seq = seq
+        return True
+
+    def _derive(
+        self, run: _Run, previous: dict[str, Any], cycle: dict[str, Any]
+    ) -> None:
+        """Record expected and dynamic edges between two cycles.
+
+        An expectation names declared intent, so its edges join the
+        declared set, as in the library diagrams. An observed move
+        outside the declared transitions, outside the wildcard
+        permission, and not crossing priority is dynamic, with a
+        count, exactly the library rule.
+        """
+        source = previous.get("observed")
+        outcome = previous.get("outcome")
+        if isinstance(source, str) and isinstance(outcome, str):
+            if outcome.startswith("expect:"):
+                for target in outcome.removeprefix("expect:").split(","):
+                    if target:
+                        run.expected_edges.add((source, target))
+            elif outcome == "stay":
+                run.expected_edges.add((source, source))
+        target = cycle.get("observed")
+        if not isinstance(source, str) or not isinstance(target, str):
+            return
+        if source == target or (source, target) in run.expected_edges:
+            return
+        states = {
+            state.get("name"): state
+            for state in (run.snapshot or {}).get("states", [])
+            if isinstance(state, dict)
+        }
+        origin = states.get(source)
+        if origin is None or target not in states:
+            return
+        transitions = origin.get("transitions") or {}
+        if target in transitions or "*" in transitions:
+            return
+        if origin.get("priority", 0) != states[target].get("priority", 0):
+            return
+        key = (source, target)
+        run.dynamic[key] = run.dynamic.get(key, 0) + 1
+
+
+class _HttpServer(ThreadingHTTPServer):
+    """Threading HTTP server carrying the dashboard store."""
+
+    store: DashboardStore
+
+
+class _Handler(BaseHTTPRequestHandler):
+    """HTTP surface: page, assets, run list, detail, batch intake."""
+
+    server_version = "ExpectObserveDashboard/1"
+
+    @property
+    def _store(self) -> DashboardStore:
+        """The store this server was built with."""
+        server = self.server
+        assert isinstance(server, _HttpServer)
+        return server.store
+
+    def do_GET(self) -> None:
+        """Serve the page, its assets, and execution data."""
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/":
+            self._send(200, PAGE_HTML, "text/html; charset=utf-8")
+        elif path == "/assets/dashboard.css":
+            self._send(200, PAGE_CSS, "text/css; charset=utf-8")
+        elif path == "/assets/dashboard.js":
+            self._send(200, PAGE_JS, "text/javascript; charset=utf-8")
+        elif path == "/healthz":
+            self._send_json(200, {"ok": True})
+        elif path == "/api/runs":
+            self._send_json(200, {"runs": self._store.list_runs()})
+        elif path.startswith("/api/runs/"):
+            run_id = urllib.parse.unquote(path.removeprefix("/api/runs/"))
+            detail = self._store.detail(run_id) if "/" not in run_id else None
+            if detail is None:
+                self._send_json(404, {"error": "unknown run"})
+            else:
+                self._send_json(200, detail)
+        else:
+            self._send_json(404, {"error": "not found"})
+
+    def do_POST(self) -> None:
+        """Accept one reporter batch for one execution."""
+        path = urllib.parse.urlparse(self.path).path
+        prefix, suffix = "/api/runs/", "/cycles"
+        if not (path.startswith(prefix) and path.endswith(suffix)):
+            self._send_json(404, {"error": "not found"})
+            return
+        run_id = urllib.parse.unquote(path[len(prefix) : -len(suffix)])
+        if not run_id or "/" in run_id:
+            self._send_json(404, {"error": "unknown run"})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > _MAX_BODY:
+            self._send_json(413, {"error": "batch too large"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("batch must be an object")
+            accepted = self._store.ingest(run_id, payload)
+        except (ValueError, json.JSONDecodeError) as error:
+            self._send_json(400, {"error": str(error)})
+            return
+        self._send_json(202, {"accepted": accepted})
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Stay quiet: the page is the interface, not the terminal."""
+
+    def _send(self, status: int, body: str, content_type: str) -> None:
+        """Send one text response with conservative headers."""
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Security-Policy", "default-src 'self'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        """Send one JSON response."""
+        self._send(status, json.dumps(payload), "application/json")
+
+
+class DashboardServer:
+    """Embeddable dashboard server on a background thread.
+
+    Args:
+        host: Interface to listen on. Localhost by default.
+        port: Port to listen on. Zero picks a free port, which
+            :attr:`url` then reports.
+        store: Execution store. A bounded in-memory one by default.
+    """
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        *,
+        store: DashboardStore | None = None,
+    ) -> None:
+        """Bind the server. Call :meth:`start` to serve."""
+        self._httpd = _HttpServer((host, port), _Handler)
+        self._httpd.daemon_threads = True
+        self._httpd.store = store or DashboardStore()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def url(self) -> str:
+        """Base URL the page and reporters use."""
+        host, port = self._httpd.server_address[:2]
+        return f"http://{host}:{port}"
+
+    def start(self) -> "DashboardServer":
+        """Serve on a background thread and return the server."""
+        if self._thread is None:
+            self._thread = threading.Thread(
+                target=self._httpd.serve_forever,
+                name="expect-observe-dashboard",
+                daemon=True,
+            )
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        """Stop serving and release the port."""
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    def serve_forever(self) -> None:
+        """Serve in the calling thread until interrupted."""
+        try:
+            self._httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self._httpd.server_close()
+
+    def __enter__(self) -> "DashboardServer":
+        """Start serving on entry."""
+        return self.start()
+
+    def __exit__(self, *exc: Any) -> None:
+        """Stop serving on exit."""
+        self.stop()
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+    """Run the dashboard in the calling thread until interrupted.
+
+    Args:
+        host: Interface to listen on. Localhost by default.
+        port: Port to listen on.
+    """
+    server = DashboardServer(host, port)
+    print(f"ExpectObserve dashboard at {server.url}")
+    server.serve_forever()

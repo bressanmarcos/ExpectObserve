@@ -22,6 +22,11 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# The dashboard is standard library only, like the core. The extra
+# names the feature for installers; it adds no dependency.
+dashboard = []
+
 [project.urls]
 Homepage = "https://github.com/bressanmarcos/ExpectObserve"
 Repository = "https://github.com/bressanmarcos/ExpectObserve"
@@ -40,7 +45,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/expect_observe"]
+packages = ["src/expect_observe", "src/expect_observe_dashboard"]
 
 [tool.ruff]
 target-version = "py311"

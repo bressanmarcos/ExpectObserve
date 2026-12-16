@@ -25,6 +25,7 @@ dev = [
 ]
 
 [package.metadata]
+provides-extras = ["dashboard"]
 
 [package.metadata.requires-dev]
 dev = [

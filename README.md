@@ -196,7 +196,10 @@ Read in order. Each page teaches one thing, example first:
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
    that rest, and the async twin.
-7. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
+7. [Watch a machine run](docs/dashboard.md): a local page listing
+   executions, the graph with the observed state lit, and the
+   current cycle.
+8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 
 ## Examples

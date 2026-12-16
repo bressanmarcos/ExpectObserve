@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Dashboard in its own package, `expect_observe_dashboard`,
+  installed with the `dashboard` extra and standard library only
+  like the core. `python -m expect_observe_dashboard` serves a
+  local page listing executions, drawing the declared graph with
+  the latest observed state lit, deriving dynamic edges from the
+  observed flow, and showing the current cycle with its evidence
+  and near misses on unknown. `DashboardReporter` and
+  `AsyncDashboardReporter` are `on_cycle` callbacks that only
+  enqueue: a separate thread or task posts batches, a full queue
+  drops the oldest cycle and counts it, and a slow or missing
+  dashboard never takes time from the watched machine or raises
+  into its run. Executions live in bounded server memory.
+
 ## [0.4.0]
 
 - Near misses on observation anomalies: `unknown` and

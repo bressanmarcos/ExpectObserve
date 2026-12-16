@@ -95,4 +95,4 @@ asyncio.run(main())
 
 Full example: [async_login.py](../examples/async_login.py).
 
-Next: [Diagrams and API](diagrams-and-api.md).
+Next: [Watch a machine run](dashboard.md).
