@@ -508,7 +508,6 @@ def make_observation(observed: str = "form", cycle: int = 1) -> Observation:
     return Observation(
         machine="demo",
         cycle=cycle,
-        observed=observed,
         candidates=(observed,),
         evidence={"form": {"form shown": True}, "sent": {"sent": False}},
         expected=None,
@@ -599,10 +598,10 @@ def store_envelopes() -> tuple[dict[str, Any], dict[str, Any]]:
             "observation": {
                 "machine": "demo",
                 "cycle": cycle,
-                "observed": observed,
                 "candidates": [observed],
                 "evidence": {observed: {observed: True}},
                 "expected": None,
+                "near_misses": [],
             },
         }
 
@@ -724,8 +723,8 @@ def test_store_unknown_cycle_reconciles_and_keeps_transition() -> None:
             "observations": [events["obs_a"], events["obs_b"]],
         },
     )
-    # Unknown confirms no state and reports no observation; its
-    # cycle clears any provisional and keeps the last transition.
+    # An unknown cycle clears any provisional and keeps the
+    # last transition.
     store.ingest("r1", {**base, "cycles": [unknown], "observations": []})
     detail = store.detail("r1")
     assert detail is not None
@@ -884,6 +883,105 @@ def test_failed_post_counts_observations_apart_and_never_raises() -> None:
     assert reporter.dropped == 1
 
 
+def test_store_unknown_observation_shows_near_misses_no_state() -> None:
+    _events, base = store_envelopes()
+    store = DashboardStore()
+    store.ingest(
+        "r1",
+        {
+            **base,
+            "cycles": [],
+            "observations": [
+                {
+                    "run_id": "r1",
+                    "eseq": 1,
+                    "ts": time.time(),
+                    "observation": {
+                        "machine": "demo",
+                        "cycle": 1,
+                        "candidates": [],
+                        "evidence": {
+                            "form": {"shown": True, "ready": False},
+                        },
+                        "expected": ["form"],
+                        "near_misses": [
+                            {"state": "form", "missing": ["ready"]},
+                        ],
+                        # A payload claiming a state is not
+                        # trusted: candidates derive it.
+                        "observed": "form",
+                        "kind": "confirmed",
+                    },
+                }
+            ],
+        },
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    observation = detail["provisional"]["observation"]
+    assert observation["kind"] == "unknown"
+    assert observation["observed"] is None
+    assert observation["candidates"] == []
+    assert observation["near_misses"] == [{"state": "form", "missing": ["ready"]}]
+    assert detail["last_observed"] is None
+    assert detail["provisional_kind"] == "unknown"
+    assert detail["provisional_candidates"] == []
+    assert detail["cycles"] == []
+    assert detail["last_transition"] is None
+    assert detail["dynamic_edges"] == []
+
+
+def test_store_ambiguous_observation_shows_tied_candidates() -> None:
+    _events, base = store_envelopes()
+    store = DashboardStore()
+    store.ingest(
+        "r1",
+        {
+            **base,
+            "cycles": [],
+            "observations": [
+                {
+                    "run_id": "r1",
+                    "eseq": 1,
+                    "ts": time.time(),
+                    "observation": {
+                        "machine": "demo",
+                        "cycle": 1,
+                        "candidates": ["a", "b"],
+                        "evidence": {
+                            "a": {"a": True},
+                            "b": {"b": True},
+                            "c": {"shown": True, "ready": False},
+                        },
+                        "expected": None,
+                        "near_misses": [
+                            {"state": "c", "missing": ["ready"]},
+                        ],
+                    },
+                }
+            ],
+        },
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    observation = detail["provisional"]["observation"]
+    assert observation["kind"] == "ambiguous"
+    assert observation["observed"] is None
+    assert observation["candidates"] == ["a", "b"]
+    assert detail["last_observed"] is None
+    assert detail["provisional_kind"] == "ambiguous"
+    assert detail["provisional_candidates"] == ["a", "b"]
+    assert detail["cycles"] == []
+    assert detail["last_transition"] is None
+    assert detail["dynamic_edges"] == []
+    # Tied candidates belong in the observed graph.
+    assert [state["name"] for state in detail["snapshot"]["states"]] == [
+        "a",
+        "b",
+        "c",
+    ]
+
+
 def test_page_marks_provisional_observed() -> None:
     assets = files("expect_observe_dashboard") / "assets"
     script = (assets / "index.js").read_text()
@@ -896,3 +994,10 @@ def test_page_marks_provisional_observed() -> None:
     assert ".evidence-group.provisional" in style
     page = (assets / "index.html").read_text()
     assert "dashed border while observed" in page
+    assert "node.ambiguous" in script
+    assert "provisional_kind" in script
+    assert "Near misses:" in script
+    assert ".kind-unknown" in style
+    assert ".kind-ambiguous" in style
+    assert ".evidence-group.ambiguous" in style
+    assert "candidates still tied" in page

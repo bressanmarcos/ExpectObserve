@@ -47,9 +47,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   callback slot: observations and cycles share one queue and one
   monotonic event sequence, so the page lights the observed
   state, dashed and badged as observed, before `act()` finishes,
-  and the cycle that follows in event order reconciles it, across
-  `resume()` stretches where cycle numbers restart. Provisional
-  state invents no cycle, count, edge, or last transition, and
+  shows unknown turns with their near misses and ambiguous
+  turns with every tied candidate lit amber, no state invented
+  for either, and the cycle that follows in event order
+  reconciles it, across `resume()` stretches where cycle
+  numbers restart. A provisional turn invents no cycle, count,
+  edge, or last transition, and
   dropped observations count apart from dropped cycles. Executions live in bounded server memory. The
   page ships as files with their own extensions,
   `assets/index.html`, `assets/index.css`, and `assets/index.js`,

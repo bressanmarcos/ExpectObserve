@@ -210,6 +210,10 @@ class DashboardStore:
                 provisional.get("observed") if provisional else latest.get("observed")
             ),
             "provisional": provisional is not None,
+            "provisional_kind": provisional.get("kind") if provisional else None,
+            "provisional_candidates": (
+                list(provisional.get("candidates") or []) if provisional else []
+            ),
             "dropped": run.dropped,
             "dropped_observations": run.dropped_observations,
         }
@@ -241,15 +245,20 @@ class DashboardStore:
         return [(kind, envelope) for _i, kind, envelope in sorted(tagged, key=order)]
 
     def _accept_observation(self, run: _Run, envelope: Any) -> bool:
-        """Light one observation as the provisional current state.
+        """Light one observation as the provisional turn.
 
-        Provisional means observed and acting: it sets no cycle,
-        count, edge, or last transition. The next cycle in event
-        order reconciles it. An ``eseq`` at or below the last
-        applied one is a replay and changes nothing, which is
-        also what keeps a late cycle from clearing a newer
-        observation: clearing is by ``eseq``, never cycle number,
-        so ``resume()`` numbering restarts cannot confuse it.
+        Provisional means observed, not yet reconciled by its
+        cycle: it sets no cycle, count, edge, or last transition.
+        Confirmed, unknown, and ambiguous turns all report: the
+        surviving candidates say which, and ``observed`` and
+        ``kind`` are derived from them here, never trusted from
+        the payload, so an unknown or ambiguous turn invents no
+        state to light. The next cycle in event order reconciles
+        it. An ``eseq`` at or below the last applied one is a
+        replay and changes nothing, which is also what keeps a
+        late cycle from clearing a newer observation: clearing
+        is by ``eseq``, never cycle number, so ``resume()``
+        numbering restarts cannot confuse it.
         """
         if not isinstance(envelope, dict):
             return False
@@ -259,9 +268,26 @@ class DashboardStore:
             return False
         if not isinstance(observation, dict) or eseq <= run.last_eseq:
             return False
-        if not isinstance(observation.get("observed"), str):
+        candidates = observation.get("candidates")
+        if not isinstance(candidates, list) or not all(
+            isinstance(name, str) and name for name in candidates
+        ):
             return False
-        run.provisional = envelope
+        near_misses = observation.get("near_misses") or []
+        if not isinstance(near_misses, list):
+            return False
+        normalized = dict(observation)
+        normalized["candidates"] = list(candidates)
+        normalized["near_misses"] = near_misses
+        normalized["observed"] = candidates[0] if len(candidates) == 1 else None
+        normalized["kind"] = (
+            "unknown"
+            if not candidates
+            else "confirmed"
+            if len(candidates) == 1
+            else "ambiguous"
+        )
+        run.provisional = {**envelope, "observation": normalized}
         run.last_eseq = eseq
         return True
 

@@ -38,7 +38,9 @@ function renderRuns(runs) {
     const head = el("div");
     const dot = el("span", undefined, run.active ? "dot active" : "dot");
     head.append(dot, el("strong", run.machine));
-    const state = run.last_observed || "unknown";
+    const state = run.provisional_kind === "ambiguous"
+      ? "ambiguous: " + (run.provisional_candidates || []).join(", ")
+      : run.last_observed || "unknown";
     const meta = el("div",
       (run.active ? "active" : "ended") + " - " + state +
       (run.provisional ? " (observed)" : "") + " - " +
@@ -125,6 +127,19 @@ function graphStyle() {
       },
     },
     {
+      // Ambiguous: every tied candidate lit, none confirmed.
+      selector: "node.ambiguous",
+      style: {
+        "background-color": dark ? "#3a2a12" : "#fff8c5",
+        "border-color": "#d29922",
+        "border-style": "dashed",
+        "border-width": 4,
+        "overlay-color": "#d29922",
+        "overlay-opacity": 0.14,
+        "overlay-padding": "8px",
+      },
+    },
+    {
       selector: "edge",
       style: {
         "width": 2,
@@ -181,6 +196,8 @@ function graphElements(detail, latest) {
   const observed = provisional
     ? provisional.observed
     : (latest ? latest.cycle.observed : null);
+  const tied = provisional && provisional.kind === "ambiguous"
+    ? new Set(provisional.candidates || []) : new Set();
   const lastTransition = detail.last_transition || null;
   const previous = lastTransition ? lastTransition.source : null;
   const elements = [];
@@ -200,6 +217,7 @@ function graphElements(detail, latest) {
     const priority = state.priority ?? 0;
     const bits = [state.name, "priority " + priority];
     if (provisional && state.name === observed) bits.push("observed");
+    if (tied.has(state.name)) bits.push("candidate");
     if (state.final) bits.push("final");
     if (state.handoff) bits.push("handoff");
     const classes = [];
@@ -209,6 +227,7 @@ function graphElements(detail, latest) {
     if (state.name === observed) {
       classes.push(provisional ? "observed" : "active");
     }
+    if (tied.has(state.name)) classes.push("ambiguous");
     if (state.final) classes.push("final");
     if (state.handoff) classes.push("handoff");
     if (priority !== 0) classes.push("priority-nonzero");
@@ -493,6 +512,9 @@ function renderEvidence(detail, cycle, provisional) {
     }
     if (name !== cycle.observed && candidates.has(name)) {
       head.append(el("span", "candidate", "badge"));
+      if (provisional && cycle.kind === "ambiguous") {
+        group.classList.add("ambiguous");
+      }
     }
     if (name in detectMs) {
       head.append(el("span", detectMs[name].toFixed(2) + " ms",
@@ -564,15 +586,43 @@ function renderCycle(detail) {
   }
 }
 
-// The observed state while its action runs: same evidence groups
-// as a cycle, marked observed until the cycle reconciles it.
+// The observation before its cycle lands: a confirmed state
+// while its action runs, an unknown turn with its near misses,
+// or an ambiguous turn with its tied candidates. No state is
+// invented for the last two: nothing lights as current.
 function renderProvisional(detail, observation) {
+  const kind = observation.kind ||
+    ((observation.candidates || []).length === 0 ? "unknown"
+      : (observation.candidates || []).length === 1 ? "confirmed"
+      : "ambiguous");
   const head = el("div", undefined, "cycle-head");
-  head.append(el("h3", "Current state"),
-              el("span", "observed", "badge observed-badge"));
+  head.append(el("h3", "Current observation"),
+              el("span", kind, "badge observed-badge kind-" + kind));
   cycleEl.append(head);
+  if (kind === "unknown") {
+    const box = el("div", undefined, "unknown");
+    box.append(el("strong", "Unknown: no state confirmed."));
+    const misses = observation.near_misses || [];
+    if (misses.length) {
+      const list = el("ul");
+      for (const miss of misses) {
+        list.append(el("li", miss.state + " missing: " +
+                             (miss.missing || []).join(", ")));
+      }
+      box.append(el("p", "Near misses:"), list);
+    }
+    cycleEl.append(box);
+  }
+  if (kind === "ambiguous") {
+    const box = el("div", undefined, "ambiguous");
+    box.append(el("strong",
+      "Ambiguous: candidates still tied: " +
+      (observation.candidates || []).join(", ") + "."));
+    cycleEl.append(box);
+  }
   const rows = [
-    ["observed", observation.observed],
+    ["observed", observation.observed ||
+      (kind === "ambiguous" ? "none confirmed" : "unknown")],
     ["candidates", (observation.candidates || []).join(", ") || "none"],
     ["expected", (observation.expected || []).join(", ") || "none"],
     ["cycle", String(observation.cycle)],

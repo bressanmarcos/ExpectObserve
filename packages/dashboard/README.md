@@ -7,7 +7,9 @@ right with the current state, the previous state, and the last
 transition lit, dynamic edges derived from the observed flow,
 and the current cycle with its evidence grouped by state. An
 observation lights the current state, marked observed, before
-its action finishes; its cycle reconciles it.
+its action finishes, and unknown and ambiguous turns show as
+they happen, near misses and tied candidates included, with no
+state invented for them; its cycle reconciles it.
 
 This distribution is separate from the core on purpose. The core
 stays small and dependency-free; the dashboard carries the page

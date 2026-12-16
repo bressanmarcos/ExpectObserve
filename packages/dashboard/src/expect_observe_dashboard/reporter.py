@@ -60,6 +60,17 @@ class _Event(NamedTuple):
     value: Cycle | Observation
 
 
+def _observation_payload(value: Cycle | Observation) -> dict[str, Any]:
+    """One observation as JSON data, derived reading included.
+
+    ``observed`` and ``kind`` are derived from the candidates,
+    not fields: send the reading beside the fact it reads, so
+    the page never has to recount to know the turn.
+    """
+    assert isinstance(value, Observation)  # observation events only
+    return {**asdict(value), "observed": value.observed, "kind": value.kind}
+
+
 def _post_json(url: str, payload: dict[str, Any], timeout: float) -> None:
     """Post one JSON payload, raising on transport or HTTP failure."""
     body = json.dumps(payload).encode("utf-8")
@@ -292,7 +303,7 @@ class _ReporterBase:
                     "run_id": self._run_id,
                     "eseq": event.eseq,
                     "ts": event.ts,
-                    "observation": asdict(event.value),
+                    "observation": _observation_payload(event.value),
                 }
                 for event in batch
                 if event.kind == _OBSERVATION
@@ -347,8 +358,9 @@ class DashboardReporter(_ReporterBase):
 
     Each callback enqueues and returns; a daemon thread posts
     batches. The observation lights the current state on the page
-    before ``act()`` finishes, and the cycle that follows
-    reconciles it. Call :meth:`close` after the run to flush the
+    before ``act()`` finishes, unknown and ambiguous turns show
+    with their near misses and tied candidates, and the cycle
+    that follows reconciles it. Call :meth:`close` after the run to flush the
     last events and mark the execution ended, with a short
     timeout so a dead dashboard cannot hold the process.
     """
@@ -401,7 +413,9 @@ class DashboardReporter(_ReporterBase):
         """Enqueue one observation and return immediately.
 
         This is the ``on_observe`` callback: the page shows the
-        observed state, marked as observed, while the action runs.
+        observed state, marked as observed, while the action
+        runs, and unknown and ambiguous turns with their near
+        misses and tied candidates, no state invented.
         """
         self._enqueue_observation(observation)
         with self._wake:

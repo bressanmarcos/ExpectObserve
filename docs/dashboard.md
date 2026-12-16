@@ -5,7 +5,9 @@ run: the declared graph with the current state, the previous
 state, and the last transition lit, dynamic edges derived from
 the observed flow, and the current cycle with its evidence
 grouped by state. Reporting observations as well as cycles
-lights the current state before its action finishes.
+lights the current state before its action finishes, and shows
+unknown and ambiguous turns as they happen, near misses and
+tied candidates included, with no state invented for them.
 Several machines can report to one server, from one process or
 many.
 
@@ -143,10 +145,13 @@ configured near-miss sensitivity.
   states outside the declared transitions, the wildcard
   permission, and priority crossings, counted and dashed orange,
   the library rule.
-- The current state while it acts, marked observed, with its
-  evidence; then the current cycle it reconciles into: observed
-  state or unknown, candidates, expected destinations, outcome,
-  and dropped cycles and observations. Evidence
+- The current observation, marked by kind, with its evidence:
+  a confirmed state while it acts, an unknown turn with its
+  near misses, or an ambiguous turn with its tied candidates
+  lit amber, none of them confirmed. Then the current cycle it
+  reconciles into: observed state or unknown, candidates,
+  expected destinations, outcome, and dropped cycles and
+  observations. Evidence
   is grouped by state, each group holding its checks, its
   detector time, and its detector error when one raised. On an
   unknown cycle no state lights, and near misses name the states
@@ -155,13 +160,14 @@ configured near-miss sensitivity.
 
 Executions and cycles are kept in memory, bounded, newest kept.
 Nothing is persisted: restart the server and the page starts
-empty. An observation is provisional: it lights the state and
+empty. An observation is provisional: it shows the turn and
 its evidence, and the cycle that follows in the reporter's event
 order reconciles it, across `resume()` stretches where cycle
 numbers restart. History, counts, dynamic edges, and the last
-transition come from cycles alone. An unknown or ambiguous turn
-confirms no state and reports no observation, so the page keeps
-the last lit state until that turn's cycle lands and shows the
-unknown with its near misses.
+transition come from cycles alone. An unknown or ambiguous
+observation confirms no state, so no state lights as current
+for it: unknown shows its near misses, ambiguous lights every
+tied candidate amber, and the last transition stays the last
+move a cycle actually made.
 
 Next: [Diagrams and API](diagrams-and-api.md).

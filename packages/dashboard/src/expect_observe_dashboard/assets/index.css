@@ -55,3 +55,10 @@ th, td { border: 1px solid #8888; padding: .25rem .5rem; text-align: left; }
 .observed-badge { border-color: #2da44e; border-style: dashed;
   color: #2da44e; }
 .evidence-group.provisional { border-style: dashed; }
+.ambiguous { border: 1px dashed #d29922; border-radius: .5rem;
+             padding: .6rem; }
+.kind-unknown { border-color: #d1242f; color: #d1242f; }
+.kind-ambiguous { border-color: #d29922; color: #d29922; }
+.evidence-group.ambiguous { border-color: #d29922; border-style: dashed;
+  box-shadow: 0 0 0 1px #d29922; }
+.evidence-group.ambiguous h4 { color: #d29922; }
