@@ -43,10 +43,14 @@ print(machine.evidence)
 
 A state matches when every check is true. The types:
 
-- `Evidence`: one state's named checks, `dict[str, bool]`.
+- `StateName`: a state's name, a plain alias for `str`, so
+  signatures say where a string names a state.
+- `Evidence`: one state's named checks, `dict[str, bool]`, keyed
+  by check label.
 - `Detection`: what `detect()` returns, `bool | Evidence`.
-- `ObservedEvidence`: every state's evidence in one observation.
-  That is `machine.evidence` above.
+- `ObservedEvidence`: every state's evidence in one observation,
+  `dict[StateName, Evidence]`, keyed by state name. That is
+  `machine.evidence` above.
 
 When a page changes and evidence stops matching, the failing check
 names itself in logs, unknown episodes, and anomalies. That is the
@@ -287,11 +291,12 @@ Its fields:
   when `act()` returned `None`, `"aborted"` when reobservation
   found the state gone and the action never ran, and `None` when
   `act()` did not run at all.
-- `detect_ms`: milliseconds per detector, reobservation included
-  in the observed state's entry. A slow detector names itself.
-- `detector_errors`: state to exception type name for detectors
-  that raised. A raising detector does not match, and now it is
-  not silent.
+- `detect_ms`: `dict[StateName, float]`, milliseconds per
+  detector keyed by state name, reobservation included in the
+  observed state's entry. A slow detector names itself.
+- `detector_errors`: `dict[StateName, str]`, keyed by state name
+  to the exception type name for detectors that raised. A raising
+  detector does not match, and now it is not silent.
 - `act_ms`: milliseconds `act()` took, or `None`.
 
 The sequence of `evidence` and `expected` lines is enough to

@@ -18,6 +18,7 @@ from expect_observe.types import (
     ObservedEvidence,
     Paused,
     RunResult,
+    StateName,
     UnknownState,
     _outcome_label,
 )
@@ -115,12 +116,12 @@ class _MachineBase:
         return self._core.perpetual
 
     @property
-    def states(self) -> dict[str, Any]:
+    def states(self) -> dict[StateName, Any]:
         """State instances by name, in the order given."""
         return self._core.states
 
     @states.setter
-    def states(self, value: dict[str, Any]) -> None:
+    def states(self, value: dict[StateName, Any]) -> None:
         self._core.states = value
 
     @property
@@ -133,12 +134,12 @@ class _MachineBase:
         self._core.evidence = value
 
     @property
-    def observed(self) -> dict[tuple[str, str], ObservedEntry]:
+    def observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
         """Recorded transitions keyed by ``(source, target)``."""
         return self._core.observed
 
     @observed.setter
-    def observed(self, value: dict[tuple[str, str], ObservedEntry]) -> None:
+    def observed(self, value: dict[tuple[StateName, StateName], ObservedEntry]) -> None:
         self._core.observed = value
 
     def validate(self) -> Self:
@@ -158,7 +159,9 @@ class _MachineBase:
         self._core.validate()
         return self
 
-    def edges(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    def edges(
+        self,
+    ) -> tuple[set[tuple[StateName, StateName]], set[tuple[StateName, StateName]]]:
         """Return declared and dynamic edges.
 
         Returns:
@@ -298,7 +301,7 @@ class Machine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
         )
 
-    def candidates(self, world: Any, ctx: Any = None) -> list[str]:
+    def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         A state whose ``detect()`` raises is treated as not matching.
@@ -326,14 +329,14 @@ class Machine(_MachineBase):
         ctx: Any,
         run: _RunState,
         record: _CycleRecord | None = None,
-    ) -> list[str]:
+    ) -> list[StateName]:
         """Candidates inside a run, each detector seeing its runtime.
 
         With a cycle record, each detector is timed into it and a
         raising detector leaves its error type name there. Without
         one, nothing is timed or copied.
         """
-        collected: dict[str, Detection | None] = {}
+        collected: dict[StateName, Detection | None] = {}
         for name, state in self.states.items():
             runtime = self._core.runtime_snapshot(run, name)
             if record is None:
@@ -353,7 +356,7 @@ class Machine(_MachineBase):
         ctx: Any,
         runtime: Runtime | None = None,
         record: _CycleRecord | None = None,
-        name: str = "",
+        name: StateName = "",
     ) -> Detection | None:
         """Run one detector; a raising detector simply does not match.
 
@@ -381,7 +384,7 @@ class Machine(_MachineBase):
 
     def _still_observed(
         self,
-        current: str,
+        current: StateName,
         world: Any,
         ctx: Any,
         run: _RunState,
@@ -428,10 +431,10 @@ class Machine(_MachineBase):
     def infer(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Observe the current state. The world decides.
 
         Exactly one candidate confirms itself as the observed state.
@@ -459,10 +462,10 @@ class Machine(_MachineBase):
     def observe(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
         This is the preferred name for :meth:`infer`, kept as an alias

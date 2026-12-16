@@ -104,6 +104,7 @@ from expect_observe.types import (
     Outcome,
     Paused,
     RunResult,
+    StateName,
     Stay,
     UnknownState,
 )
@@ -129,6 +130,7 @@ __all__ = [
     "RunResult",
     "Runtime",
     "State",
+    "StateName",
     "Stay",
     "UnknownState",
     "__version__",

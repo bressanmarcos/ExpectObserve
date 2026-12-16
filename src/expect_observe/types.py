@@ -16,6 +16,16 @@ expected name that is not a state in the machine. After ``None``
 nothing was expected, so any destination is accepted in either mode.
 """
 
+StateName = str
+"""Name of a state, as declared in its ``name`` attribute.
+
+A plain alias for ``str``, so signatures say where a string is a
+state name and where it is a label, a message, or a machine name.
+It carries no validation: a name that is not a state in the
+machine is rejected where it always was, at construction or by
+strict observation.
+"""
+
 ObservedEntry = dict[str, Any]
 """One recorded transition: count, last_seen timestamp, dynamic flag."""
 
@@ -36,7 +46,7 @@ The machine normalizes it internally to one-check evidence named
 after the state, so aggregated evidence always has the same shape.
 """
 
-ObservedEvidence = dict[str, Evidence]
+ObservedEvidence = dict[StateName, Evidence]
 """Evidence from every state in one observation, keyed by state name."""
 
 
@@ -62,9 +72,9 @@ class Expect:
             order given, without duplicates.
     """
 
-    targets: tuple[str, ...]
+    targets: tuple[StateName, ...]
 
-    def __init__(self, *targets: str) -> None:
+    def __init__(self, *targets: StateName) -> None:
         """Name one or more acceptable destination states."""
         if not targets:
             raise ValueError("Expect needs at least one target state")
@@ -73,7 +83,7 @@ class Expect:
         object.__setattr__(self, "targets", tuple(dict.fromkeys(targets)))
 
     @property
-    def target(self) -> str:
+    def target(self) -> StateName:
         """The first expected destination, for the single-target form."""
         return self.targets[0]
 
@@ -142,8 +152,8 @@ class UnknownState:
             evidence at the end.
     """
 
-    previous: str | None
-    expected: tuple[str, ...] | None
+    previous: StateName | None
+    expected: tuple[StateName, ...] | None
     cycles: int
     grace_cycles: int
     evidence: ObservedEvidence
@@ -162,7 +172,7 @@ class Finished:
             through within the grace budget, oldest first.
     """
 
-    state: str
+    state: StateName
     unknown_episodes: tuple[UnknownState, ...] = ()
 
 
@@ -185,7 +195,7 @@ class Paused:
             through within the grace budget, oldest first.
     """
 
-    state: str
+    state: StateName
     need: str
     unknown_episodes: tuple[UnknownState, ...] = ()
 
@@ -250,13 +260,13 @@ class Cycle:
 
     machine: str
     cycle: int
-    observed: str | None
-    candidates: tuple[str, ...]
+    observed: StateName | None
+    candidates: tuple[StateName, ...]
     evidence: ObservedEvidence
-    expected: tuple[str, ...] | None
+    expected: tuple[StateName, ...] | None
     outcome: str | None
-    detect_ms: dict[str, float]
-    detector_errors: dict[str, str]
+    detect_ms: dict[StateName, float]
+    detector_errors: dict[StateName, str]
     act_ms: float | None
 
 

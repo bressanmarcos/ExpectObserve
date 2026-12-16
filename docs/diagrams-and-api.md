@@ -102,6 +102,7 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `StateName`: a state's name, a plain alias for `str`.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
   see [Evidence and context](evidence-and-context.md).
 - `Outcome`: what `act()` returns, `Expect`, `Stay`, `Done`, or

@@ -18,6 +18,7 @@ from expect_observe.types import (
     Mode,
     Paused,
     RunResult,
+    StateName,
     UnknownState,
     _outcome_label,
 )
@@ -92,7 +93,7 @@ class AsyncMachine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
         )
 
-    async def candidates(self, world: Any, ctx: Any = None) -> list[str]:
+    async def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         Detectors are awaited sequentially, in declaration order, so
@@ -109,7 +110,7 @@ class AsyncMachine(_MachineBase):
         Returns:
             Matching state names, in the order states were given.
         """
-        collected: dict[str, Detection | None] = {}
+        collected: dict[StateName, Detection | None] = {}
         for name, state in self.states.items():
             collected[name] = await self._detect_one(state, world, ctx)
         return self._core.candidates_from_evidence(collected)
@@ -120,14 +121,14 @@ class AsyncMachine(_MachineBase):
         ctx: Any,
         run: _RunState,
         record: _CycleRecord | None = None,
-    ) -> list[str]:
+    ) -> list[StateName]:
         """Candidates inside a run, each detector seeing its runtime.
 
         With a cycle record, each detector is timed into it and a
         raising detector leaves its error type name there. Without
         one, nothing is timed or copied. Sequential either way.
         """
-        collected: dict[str, Detection | None] = {}
+        collected: dict[StateName, Detection | None] = {}
         for name, state in self.states.items():
             runtime = self._core.runtime_snapshot(run, name)
             if record is None:
@@ -147,7 +148,7 @@ class AsyncMachine(_MachineBase):
         ctx: Any,
         runtime: Runtime | None = None,
         record: _CycleRecord | None = None,
-        name: str = "",
+        name: StateName = "",
     ) -> Detection | None:
         """Run one detector; a raising detector simply does not match.
 
@@ -174,7 +175,7 @@ class AsyncMachine(_MachineBase):
 
     async def _still_observed(
         self,
-        current: str,
+        current: StateName,
         world: Any,
         ctx: Any,
         run: _RunState,
@@ -217,10 +218,10 @@ class AsyncMachine(_MachineBase):
     async def infer(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Observe the current state. The world decides.
 
         The async twin of :meth:`Machine.infer`: the uniqueness guard
@@ -246,10 +247,10 @@ class AsyncMachine(_MachineBase):
     async def observe(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
         The async twin of :meth:`Machine.observe`, preferred name

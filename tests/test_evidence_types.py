@@ -1,4 +1,4 @@
-"""Evidence, Detection, and ObservedEvidence public type names."""
+"""StateName, Evidence, Detection, and ObservedEvidence type names."""
 
 import asyncio
 
@@ -10,6 +10,7 @@ from expect_observe import (
     Machine,
     ObservedEvidence,
     State,
+    StateName,
 )
 
 
@@ -48,10 +49,12 @@ class AsyncReady(AsyncState):
 
 
 def test_type_names_are_plain_aliases() -> None:
-    """The three names alias the dict shapes they document."""
+    """The names alias the plain shapes they document."""
+    name: StateName = "ready"
     evidence: Evidence = {"shown": True}
     detection: Detection = evidence
-    observed: ObservedEvidence = {"ready": evidence}
+    observed: ObservedEvidence = {name: evidence}
+    assert StateName is str
     assert detection == {"shown": True}
     assert observed["ready"]["shown"] is True
 

@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from expect_observe.state import WILDCARD, _StateDefinition
+from expect_observe.types import StateName
 
 
 def validate_run_args(poll: float, max_cycles: int | None) -> None:
@@ -20,7 +21,7 @@ def validate_states(
     state_kind: str,
     perpetual: bool,
     machine_name: str,
-) -> dict[str, _StateDefinition]:
+) -> dict[StateName, _StateDefinition]:
     """Validate state definitions and index them by name.
 
     Raises:
@@ -81,7 +82,7 @@ def validate_states(
             raise ValueError(
                 f"state {state.name!r}: checks must be a tuple of check labels"
             )
-    by_name: dict[str, _StateDefinition] = {}
+    by_name: dict[StateName, _StateDefinition] = {}
     for state in states:
         if state.name in by_name:
             raise ValueError(f"duplicate state name: {state.name!r}")
