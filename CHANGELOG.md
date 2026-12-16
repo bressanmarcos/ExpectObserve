@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0]
+
 - `priority` on a state: only the ordering matters, negatives
   allowed and no value special. The highest priority wins the tie
   before history and expectation, crossing priority dispenses
