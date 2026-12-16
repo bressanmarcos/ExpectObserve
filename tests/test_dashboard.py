@@ -6,6 +6,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from importlib.resources import files
 from typing import Any, cast
 
 import pytest
@@ -214,16 +215,28 @@ def test_async_reporter_posts_without_blocking() -> None:
 
 
 def test_server_serves_page_and_assets() -> None:
+    assets = files("expect_observe_dashboard") / "assets"
+    for name in ("dashboard.html", "dashboard.css", "dashboard.js"):
+        assert (assets / name).is_file()
     with DashboardServer(port=0) as server:
         with urllib.request.urlopen(server.url, timeout=5) as response:
             page = response.read().decode()
+            assert response.headers.get_content_type() == "text/html"
             assert response.headers["Content-Security-Policy"] == "default-src 'self'"
         assert "ExpectObserve dashboard" in page
+        assert "/assets/dashboard.css" in page
         assert "/assets/dashboard.js" in page
+        with urllib.request.urlopen(
+            f"{server.url}/assets/dashboard.css", timeout=5
+        ) as response:
+            style = response.read().decode()
+            assert response.headers.get_content_type() == "text/css"
+        assert ".node.active" in style
         with urllib.request.urlopen(
             f"{server.url}/assets/dashboard.js", timeout=5
         ) as response:
             script = response.read().decode()
+            assert response.headers.get_content_type() == "text/javascript"
         assert "renderGraph" in script
         assert "Near misses" in script
         assert get_json(f"{server.url}/healthz") == {"ok": True}

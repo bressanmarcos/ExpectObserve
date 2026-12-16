@@ -27,7 +27,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enqueue: a separate thread or task posts batches, a full queue
   drops the oldest cycle and counts it, and a slow or missing
   dashboard never takes time from the watched machine or raises
-  into its run. Executions live in bounded server memory.
+  into its run. Executions live in bounded server memory. The
+  page ships as files with their own extensions,
+  `assets/dashboard.html`, `assets/dashboard.css`, and
+  `assets/dashboard.js`, in both wheel and sdist.
 
 ## [0.4.0]
 

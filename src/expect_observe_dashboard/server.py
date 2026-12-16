@@ -18,13 +18,26 @@ import time
 import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 from typing import Any
-
-from expect_observe_dashboard.page import PAGE_CSS, PAGE_HTML, PAGE_JS
 
 _MAX_BODY = 5_000_000
 """Largest accepted batch body, in bytes."""
+
+_ASSETS = {
+    "/": ("dashboard.html", "text/html; charset=utf-8"),
+    "/assets/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
+    "/assets/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+}
+"""Page files by URL: each asset keeps its own extension on disk."""
+
+
+@lru_cache(maxsize=len(_ASSETS))
+def _asset_bytes(name: str) -> bytes:
+    """Read one page asset from the installed package, once."""
+    return (files("expect_observe_dashboard") / "assets" / name).read_bytes()
 
 
 @dataclass
@@ -303,12 +316,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         """Serve the page, its assets, and execution data."""
         path = urllib.parse.urlparse(self.path).path
-        if path == "/":
-            self._send(200, PAGE_HTML, "text/html; charset=utf-8")
-        elif path == "/assets/dashboard.css":
-            self._send(200, PAGE_CSS, "text/css; charset=utf-8")
-        elif path == "/assets/dashboard.js":
-            self._send(200, PAGE_JS, "text/javascript; charset=utf-8")
+        asset = _ASSETS.get(path)
+        if asset is not None:
+            name, content_type = asset
+            self._send(200, _asset_bytes(name), content_type)
         elif path == "/healthz":
             self._send_json(200, {"ok": True})
         elif path == "/api/runs":
@@ -351,9 +362,9 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         """Stay quiet: the page is the interface, not the terminal."""
 
-    def _send(self, status: int, body: str, content_type: str) -> None:
-        """Send one text response with conservative headers."""
-        data = body.encode("utf-8")
+    def _send(self, status: int, body: str | bytes, content_type: str) -> None:
+        """Send one response with conservative headers."""
+        data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))

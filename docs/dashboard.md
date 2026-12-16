@@ -8,8 +8,10 @@ Several machines can report to one server, from one process or
 many.
 
 It lives in its own package, `expect_observe_dashboard`, standard
-library only like the core. Install it with the extra that names
-it:
+library only like the core. The page is plain files with their own
+extensions, `assets/dashboard.html`, `assets/dashboard.css`, and
+`assets/dashboard.js`, served by the dashboard server. Install it
+with the extra that names it:
 
 ```bash
 pip install "expect-observe[dashboard]"
