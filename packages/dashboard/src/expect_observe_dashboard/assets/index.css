@@ -1,0 +1,52 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 1rem; overflow-x: hidden; }
+header { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+h1 { font-size: 1.3rem; margin: 0; }
+h2 { font-size: 1rem; }
+main { display: grid; grid-template-columns: 17rem minmax(0, 1fr);
+       gap: 1rem; }
+main > * { min-width: 0; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+#runs { display: grid; gap: .5rem; }
+.run { text-align: left; padding: .6rem; border: 1px solid #8888;
+       border-radius: .5rem; background: transparent; cursor: pointer;
+       color: inherit; }
+.run.selected { border-color: #4c8dff; box-shadow: 0 0 0 1px #4c8dff; }
+.run .meta { opacity: .75; font-size: .85em; }
+.dot { display: inline-block; width: .6em; height: .6em;
+       border-radius: 50%; background: #999; margin-right: .4em; }
+.dot.active { background: #2da44e; }
+#graph { height: clamp(15rem, 42vh, 30rem); min-height: 15rem;
+         width: 100%; border: 1px solid #8888; border-radius: .5rem; }
+#graph-empty { opacity: .75; }
+.graph-legend { opacity: .75; font-size: .9em; }
+footer { opacity: .75; font-size: .9em; margin-top: 1rem; }
+table { border-collapse: collapse; margin: .5rem 0; }
+th, td { border: 1px solid #8888; padding: .25rem .5rem; text-align: left; }
+.held { color: #2da44e; }
+.missed { color: #d1242f; }
+.evidence-groups { display: flex; flex-wrap: wrap; gap: .75rem;
+  justify-content: center; align-items: flex-start; width: 100%; }
+.evidence-group { flex: 1 1 16rem; max-width: 24rem; min-width: 0;
+  border: 1px solid #8888; border-radius: .5rem;
+  padding: .6rem .75rem; }
+.evidence-group.observed { border-color: #2da44e;
+  box-shadow: 0 0 0 1px #2da44e; }
+.evidence-group.observed h4 { color: #2da44e; }
+.evidence-head { display: flex; align-items: baseline; gap: .5rem; }
+.evidence-head h4 { margin: 0; font-size: .95rem; }
+.evidence-state-name { opacity: .7; font-size: .85em; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detector-time { margin-left: auto; opacity: .8; font-size: .9em;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge { border: 1px solid #8888; border-radius: 1rem;
+  padding: 0 .45rem; font-size: .78em; opacity: .85; }
+.evidence-group table { width: 100%; margin: .5rem 0 0;
+  table-layout: fixed; }
+.evidence-group td { overflow-wrap: anywhere; }
+.evidence-group td:last-child { text-align: right; width: 5rem; }
+.evidence-empty { opacity: .75; margin: .5rem 0 0; }
+.detector-error { color: #d1242f; margin: .5rem 0 0; }
+.unknown { border: 1px dashed #d1242f; border-radius: .5rem;
+           padding: .6rem; }

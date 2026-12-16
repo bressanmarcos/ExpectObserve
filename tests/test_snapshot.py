@@ -1,0 +1,121 @@
+"""machine.snapshot(): declared shape as frozen serializable data."""
+
+import json
+from dataclasses import FrozenInstanceError, asdict
+from typing import Any, cast
+
+import pytest
+
+from expect_observe import (
+    AsyncMachine,
+    AsyncState,
+    Machine,
+    MachineSnapshot,
+    State,
+    StateSnapshot,
+    TransitionSnapshot,
+)
+
+
+class Form(State):
+    name = "form"
+    label = "Signup form"
+    checks = ("email field", "submit shown")
+    transitions = {"sent": "submit", "*": "close"}
+    priority = -1
+
+    def detect(self, world):
+        return True
+
+
+class Sent(State):
+    name = "sent"
+    final = True
+    handoff = True
+    need = "receipt"
+
+    def detect(self, world):
+        return False
+
+
+def make_machine() -> Machine:
+    return Machine(
+        "signup",
+        states=[Form(), Sent()],
+        mode="strict",
+        near_miss_max_missing=2,
+    )
+
+
+def test_snapshot_carries_declared_shape_and_config() -> None:
+    snapshot = make_machine().snapshot()
+    assert snapshot == MachineSnapshot(
+        machine="signup",
+        mode="strict",
+        perpetual=False,
+        near_miss_max_missing=2,
+        states=(
+            StateSnapshot(
+                name="form",
+                label="Signup form",
+                checks=("email field", "submit shown"),
+                priority=-1,
+                final=False,
+                handoff=False,
+            ),
+            StateSnapshot(
+                name="sent",
+                label="",
+                checks=(),
+                priority=0,
+                final=True,
+                handoff=True,
+            ),
+        ),
+        transitions=(
+            TransitionSnapshot(source="form", target="sent", label="submit"),
+            TransitionSnapshot(source="form", target="*", label="close"),
+        ),
+    )
+
+
+def test_snapshot_is_frozen_and_serializable() -> None:
+    snapshot = make_machine().snapshot()
+    with pytest.raises(FrozenInstanceError):
+        cast("Any", snapshot).machine = "other"
+    payload = json.loads(json.dumps(asdict(snapshot)))
+    assert payload["states"][0]["checks"] == ["email field", "submit shown"]
+    assert payload["transitions"][1]["target"] == "*"
+    assert payload["near_miss_max_missing"] == 2
+
+
+def test_snapshot_does_not_follow_later_mutation() -> None:
+    machine = make_machine()
+    snapshot = machine.snapshot()
+    machine.states["form"].label = "Changed"
+    machine.states["form"].transitions = {}
+    assert snapshot.states[0].label == "Signup form"
+    assert len(snapshot.transitions) == 2
+
+
+def test_snapshot_rejects_mutated_incoherent_definition() -> None:
+    machine = make_machine()
+    machine.states["form"].transitions = {"nowhere": ""}
+    with pytest.raises(ValueError):
+        machine.snapshot()
+
+
+def test_async_machine_snapshot_is_the_same_value() -> None:
+    class Loading(AsyncState):
+        name = "loading"
+        transitions = {"ready": ""}
+
+    class Ready(AsyncState):
+        name = "ready"
+        final = True
+
+    snapshot = AsyncMachine("demo", states=[Loading(), Ready()]).snapshot()
+    assert [state.name for state in snapshot.states] == ["loading", "ready"]
+    assert snapshot.transitions == (
+        TransitionSnapshot(source="loading", target="ready", label=""),
+    )

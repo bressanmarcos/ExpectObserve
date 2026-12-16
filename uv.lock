@@ -2,6 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.11"
 
+[manifest]
+members = [
+    "expect-observe",
+    "expect-observe-dashboard",
+]
+
 [[package]]
 name = "colorama"
 version = "0.4.6"
@@ -16,8 +22,14 @@ name = "expect-observe"
 version = "0.4.0"
 source = { editable = "." }
 
+[package.optional-dependencies]
+dashboard = [
+    { name = "expect-observe-dashboard" },
+]
+
 [package.dev-dependencies]
 dev = [
+    { name = "expect-observe-dashboard" },
     { name = "playwright" },
     { name = "pytest" },
     { name = "ruff" },
@@ -25,14 +37,28 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "expect-observe-dashboard", marker = "extra == 'dashboard'", editable = "packages/dashboard" }]
+provides-extras = ["dashboard"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "expect-observe-dashboard", editable = "packages/dashboard" },
     { name = "playwright", specifier = ">=1.66.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "ty", specifier = ">=0.0.1a1" },
 ]
+
+[[package]]
+name = "expect-observe-dashboard"
+version = "0.4.0"
+source = { editable = "packages/dashboard" }
+dependencies = [
+    { name = "expect-observe" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "expect-observe", editable = "." }]
 
 [[package]]
 name = "greenlet"

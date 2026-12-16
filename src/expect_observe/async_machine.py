@@ -16,6 +16,7 @@ from expect_observe.types import (
     Cycle,
     Detection,
     Mode,
+    Observation,
     Paused,
     RunResult,
     StateName,
@@ -219,6 +220,35 @@ class AsyncMachine(_MachineBase):
         record.emitted = True
         await on_cycle(record.build(self.name))
 
+    async def _emit_observation(
+        self,
+        on_observe: Callable[[Observation], Awaitable[None]] | None,
+        run: _RunState,
+        candidates: tuple[StateName, ...],
+    ) -> None:
+        """Hand one observation to the callback, pre-act.
+
+        The async twin of the sync helper: every observation
+        reports, confirmed, unknown, or ambiguous, only when the
+        caller passed ``on_observe`` is anything copied or built,
+        and a callback that raises ends the run before the
+        action, like ``on_cycle``.
+        """
+        if on_observe is None:
+            return
+        await on_observe(
+            Observation(
+                machine=self.name,
+                cycle=run.cycles,
+                candidates=candidates,
+                evidence={
+                    name: dict(checks) for name, checks in self._core.evidence.items()
+                },
+                expected=run.expected,
+                near_misses=self._core.near_misses(),
+            )
+        )
+
     async def infer(
         self,
         world: Any,
@@ -288,6 +318,7 @@ class AsyncMachine(_MachineBase):
         on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
         on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
+        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
@@ -333,6 +364,14 @@ class AsyncMachine(_MachineBase):
                 :meth:`Machine.run`. Without it nothing is timed,
                 copied, or built. A callback that raises ends the
                 run and is never retried.
+            on_observe: Optional async callback invoked once per
+                observation with the frozen :class:`Observation`,
+                awaited after the evidence is decided and before
+                ``act()`` runs, as in :meth:`Machine.run`. Every
+                turn reports, unknown and ambiguous included,
+                with the surviving candidates saying which.
+                Without it nothing is copied or built; a callback
+                that raises ends the run before the action.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -358,6 +397,7 @@ class AsyncMachine(_MachineBase):
             on_handoff,
             on_unknown,
             on_cycle,
+            on_observe,
             run,
         )
 
@@ -373,6 +413,7 @@ class AsyncMachine(_MachineBase):
         on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
         on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
+        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
 
@@ -403,6 +444,9 @@ class AsyncMachine(_MachineBase):
             on_cycle: Optional async per-cycle callback, as in
                 :meth:`run`. Cycle numbering restarts in this
                 stretch.
+            on_observe: Optional async per-observation callback,
+                as in :meth:`run`. Cycle numbering restarts in
+                this stretch.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -426,6 +470,7 @@ class AsyncMachine(_MachineBase):
             on_handoff,
             on_unknown,
             on_cycle,
+            on_observe,
             run,
         )
 
@@ -441,6 +486,7 @@ class AsyncMachine(_MachineBase):
         on_handoff: Callable[[Paused], Awaitable[bool]] | None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None,
         on_cycle: Callable[[Cycle], Awaitable[None]] | None,
+        on_observe: Callable[[Observation], Awaitable[None]] | None,
         run: _RunState,
     ) -> RunResult:
         """Async loop: collect evidence, act, callback, sleep.
@@ -469,25 +515,26 @@ class AsyncMachine(_MachineBase):
                         record.evidence = {
                             name: dict(checks) for name, checks in core.evidence.items()
                         }
-                    try:
-                        observed = core.observation(run, candidates)
-                    except Anomaly as e:
+                    decision = core.observation(run, candidates)
+                    if record is not None:
+                        record.observed = decision.current
+                    await self._emit_observation(on_observe, run, decision.candidates)
+                    if decision.anomaly is not None:
                         await self._emit_cycle(on_cycle, record)
                         if on_anomaly:
-                            on_anomaly(e)
-                        raise
-                    if isinstance(observed, UnknownState):
+                            on_anomaly(decision.anomaly)
+                        raise decision.anomaly
+                    if decision.unknown is not None:
                         await self._emit_cycle(on_cycle, record)
-                        if observed.cycles == 1:
+                        if decision.unknown.cycles == 1:
                             if on_unknown is not None:
-                                await on_unknown(observed)
+                                await on_unknown(decision.unknown)
                             else:
-                                logger.warning("%s", observed.message)
+                                logger.warning("%s", decision.unknown.message)
                         await sleep(poll)
                         continue
-                    current = observed
-                    if record is not None:
-                        record.observed = current
+                    current = decision.current
+                    assert current is not None  # confirmed: one candidate
                     core.observe_decision(run, current)
                     finished = core.pre_act(run, current, ctx, should_stop)
                     if finished is not None:

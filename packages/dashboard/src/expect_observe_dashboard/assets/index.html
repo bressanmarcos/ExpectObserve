@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExpectObserve dashboard</title>
+<link rel="stylesheet" href="/assets/index.css">
+</head>
+<body>
+<header>
+  <h1>ExpectObserve dashboard</h1>
+  <p id="status">Waiting for executions.</p>
+</header>
+<main>
+  <aside>
+    <h2>Executions</h2>
+    <div id="runs"></div>
+  </aside>
+  <section>
+    <h2 id="run-title">No execution selected</h2>
+    <div id="graph" aria-label="State graph"></div>
+    <p id="graph-empty">No graph reported yet.</p>
+    <p class="graph-legend">
+      Green: current state. Blue: previous state and the last
+      transition taken. Double border: final state. Dashed
+      orange edge: dynamic transition. Priority is shown on
+      every state.
+    </p>
+    <div id="cycle"></div>
+  </section>
+</main>
+<footer>
+  Graph layout by Cytoscape.js 3.35.1, vendored for offline use.
+  <a href="/assets/cytoscape.LICENSE.txt">MIT license</a>
+</footer>
+<script src="/assets/cytoscape.min.js"></script>
+<script src="/assets/index.js"></script>
+</body>
+</html>
