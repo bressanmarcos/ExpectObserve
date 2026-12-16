@@ -1,9 +1,10 @@
 # Watch a machine run
 
 The dashboard is a local web page that shows executions as they
-report cycles: the declared graph with the latest observed state
-lit, dynamic edges derived from the observed flow, and the current
-cycle with its evidence, candidates, outcome, and detector times.
+report cycles: the declared graph with the current state, the
+previous state, and the last transition lit, dynamic edges
+derived from the observed flow, and the current cycle with its
+evidence grouped by state.
 Several machines can report to one server, from one process or
 many.
 
@@ -122,8 +123,9 @@ configured near-miss sensitivity.
   reported. Cytoscape.js lays it out with its directed
   `breadthfirst` layout, flow running left to right, the canvas
   sized to the graph and fitted to the whole graph with a margin
-  instead of a fixed tall box. The latest
-  observed state is lit green, final states carry a double
+  instead of a fixed tall box. The current
+  state is lit green, the previous state and the last
+  transition taken are blue, final states carry a double
   border, and priority is written on every state. Refreshing the
   current cycle does not reset layout, pan, or zoom.
 - Dynamic edges, derived on the server from consecutive observed
@@ -131,8 +133,9 @@ configured near-miss sensitivity.
   permission, and priority crossings, counted and dashed orange,
   the library rule.
 - The current cycle: observed state or unknown, candidates,
-  expected destinations, outcome, evidence check by check,
-  detector times, detector errors, and dropped cycles. On an
+  expected destinations, outcome, and dropped cycles. Evidence
+  is grouped by state, each group holding its checks, its
+  detector time, and its detector error when one raised. On an
   unknown cycle no state lights, and near misses name the states
   that failed by few checks, which is where the page earns its
   keep.

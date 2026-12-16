@@ -2,9 +2,10 @@
 
 Watch [ExpectObserve](https://github.com/bressanmarcos/ExpectObserve)
 machines run, from a local web page: executions reporting cycles,
-the declared graph laid out left to right with the latest observed
-state lit, dynamic edges derived from the observed flow, and the
-current cycle with its evidence.
+the declared graph laid out left to right with the current
+state, the previous state, and the last transition lit, dynamic
+edges derived from the observed flow, and the current cycle with
+its evidence grouped by state.
 
 This distribution is separate from the core on purpose. The core
 stays small and dependency-free; the dashboard carries the page

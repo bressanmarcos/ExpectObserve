@@ -6,8 +6,9 @@ first batch when the reporter was given one. The server keeps a
 bounded number of executions and cycles, derives dynamic edges
 from the observed flow, and serves one page that lists
 executions, draws the declared graph, or only the observed one
-when no snapshot was reported, with the latest observed state
-lit, and shows the current cycle. It listens on
+when no snapshot was reported, with the latest observed state,
+the previous state, and the last transition lit, and shows the
+current cycle. It listens on
 localhost by default: state and check names come from the watched
 application and say more than an open network should hear.
 """
@@ -63,6 +64,7 @@ class _Run:
     last_seq: int = 0
     dynamic: dict[tuple[str, str], int] = field(default_factory=dict)
     expected_edges: set[tuple[str, str]] = field(default_factory=set)
+    last_transition: dict[str, Any] | None = None
 
 
 class DashboardStore:
@@ -144,7 +146,7 @@ class DashboardStore:
             return [self._summary(run) for run in runs]
 
     def detail(self, run_id: str) -> dict[str, Any] | None:
-        """Snapshot, cycles, and dynamic edges of one execution."""
+        """Snapshot, cycles, last transition, and dynamic edges."""
         with self._lock:
             run = self._runs.get(run_id)
             if run is None:
@@ -152,6 +154,9 @@ class DashboardStore:
             detail = self._summary(run)
             detail["snapshot"] = run.snapshot or self._observed_snapshot(run)
             detail["cycles"] = list(run.cycles)
+            detail["last_transition"] = (
+                dict(run.last_transition) if run.last_transition else None
+            )
             detail["dynamic_edges"] = [
                 {"source": source, "target": target, "count": count}
                 for (source, target), count in sorted(run.dynamic.items())
@@ -193,6 +198,18 @@ class DashboardStore:
         previous = run.cycles[-1] if run.cycles else None
         run.cycles.append(envelope)
         if previous is not None and seq == run.last_seq + 1:
+            source = previous["cycle"].get("observed")
+            target = cycle.get("observed")
+            if isinstance(source, str) and isinstance(target, str) and source != target:
+                # Kept apart from the bounded cycles, so the page
+                # can still light the last move after older cycles
+                # fall off. A dropped cycle breaks the chain: the
+                # direct move was never observed.
+                run.last_transition = {
+                    "source": source,
+                    "target": target,
+                    "seq": seq,
+                }
             self._derive(run, previous["cycle"], cycle)
         run.last_seq = seq
         return True

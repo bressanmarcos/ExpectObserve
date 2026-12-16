@@ -88,6 +88,17 @@ function graphStyle() {
       style: { "border-style": "double", "border-width": 5 },
     },
     {
+      selector: "node.previous",
+      style: {
+        "background-color": dark ? "#12233f" : "#ddf4ff",
+        "border-color": "#4c8dff",
+        "border-width": 4,
+        "overlay-color": "#4c8dff",
+        "overlay-opacity": 0.12,
+        "overlay-padding": "8px",
+      },
+    },
+    {
       selector: "node.active",
       style: {
         "background-color": dark ? "#123524" : "#dafbe1",
@@ -131,6 +142,18 @@ function graphStyle() {
         "target-arrow-color": "#d29922",
       },
     },
+    {
+      selector: "edge.last-transition",
+      style: {
+        "width": 5,
+        "line-color": "#4c8dff",
+        "target-arrow-color": "#4c8dff",
+        "arrow-scale": 1.35,
+        "text-border-color": "#4c8dff",
+        "text-border-opacity": 0.8,
+        "z-index": 10,
+      },
+    },
   ];
 }
 
@@ -139,6 +162,8 @@ function graphElements(detail, latest) {
   const states = snapshot.states || [];
   const names = new Set(states.map((state) => state.name));
   const observed = latest ? latest.cycle.observed : null;
+  const lastTransition = detail.last_transition || null;
+  const previous = lastTransition ? lastTransition.source : null;
   const elements = [];
   const signature = [detail.run_id || ""];
   const edges = [];
@@ -158,6 +183,9 @@ function graphElements(detail, latest) {
     if (state.final) bits.push("final");
     if (state.handoff) bits.push("handoff");
     const classes = [];
+    if (state.name === previous && state.name !== observed) {
+      classes.push("previous");
+    }
     if (state.name === observed) classes.push("active");
     if (state.final) classes.push("final");
     if (state.handoff) classes.push("handoff");
@@ -174,8 +202,16 @@ function graphElements(detail, latest) {
     signature.push(["state", state.name, state.label || "", priority,
                     Boolean(state.final), Boolean(state.handoff)]);
   }
+  let lastTransitionDrawn = false;
   edges.forEach((edge, index) => {
     if (!names.has(edge.source) || !names.has(edge.target)) return;
+    const classes = [];
+    if (edge.dynamic) classes.push("dynamic");
+    if (lastTransition && edge.source === lastTransition.source &&
+        edge.target === lastTransition.target) {
+      classes.push("last-transition");
+      lastTransitionDrawn = true;
+    }
     elements.push({
       data: {
         id: "edge:" + index,
@@ -183,11 +219,28 @@ function graphElements(detail, latest) {
         target: "state:" + edge.target,
         label: edge.label,
       },
-      classes: edge.dynamic ? "dynamic" : "",
+      classes: classes.join(" "),
     });
     signature.push(["edge", edge.source, edge.target,
                     edge.dynamic ? "dynamic" : edge.label]);
   });
+  if (lastTransition && !lastTransitionDrawn &&
+      names.has(lastTransition.source) &&
+      names.has(lastTransition.target)) {
+    // The last move can cross priority, use the wildcard, or
+    // follow an expectation, none of which is a drawn edge.
+    // Draw it anyway, outside the topology signature, so the
+    // highlight follows the run without relayout each move.
+    elements.push({
+      data: {
+        id: "edge:last-transition",
+        source: "state:" + lastTransition.source,
+        target: "state:" + lastTransition.target,
+        label: "last transition",
+      },
+      classes: "last-transition",
+    });
+  }
   return { states, elements, signature: JSON.stringify(signature) };
 }
 
@@ -315,10 +368,29 @@ function renderGraph(detail, latest) {
     graphSignature = signature;
     return;
   }
-  // Same topology: refresh labels and the lit state in place, so
-  // the one-second poll never resets layout, pan, or zoom.
+  // Same topology: refresh labels and the lit states in place,
+  // so the one-second poll never resets layout, pan, or zoom.
+  // The synthetic last-transition edge is the one element that
+  // can come and go here; adding or removing it needs no layout.
+  const wanted = new Set(elements.map((element) => element.data.id));
+  graph.elements().forEach((current) => {
+    if (!wanted.has(current.id())) current.remove();
+  });
   for (const element of elements) {
     const current = graph.getElementById(element.data.id);
+    if (current.empty()) {
+      graph.add(element);
+      continue;
+    }
+    if (element.data.source &&
+        (current.data("source") !== element.data.source ||
+         current.data("target") !== element.data.target)) {
+      // Edge endpoints do not move in place: the synthetic
+      // last-transition edge is removed and re-added.
+      current.remove();
+      graph.add(element);
+      continue;
+    }
     current.data("label", element.data.label);
     current.classes(element.classes || "");
   }
@@ -359,6 +431,66 @@ function table(rows) {
   return node;
 }
 
+// Evidence grouped by state: the state is the group heading,
+// not a prefix repeated on every check, and the detector time
+// and error sit with the checks they belong to.
+function renderEvidence(detail, cycle) {
+  const evidence = cycle.evidence || {};
+  const detectMs = cycle.detect_ms || {};
+  const errors = cycle.detector_errors || {};
+  const snapshotStates = (detail.snapshot || {}).states || [];
+  const labels = new Map(snapshotStates.map(
+    (state) => [state.name, state.label || ""]));
+  const names = [];
+  const note = (name) => {
+    if (name && !names.includes(name)) names.push(name);
+  };
+  for (const state of snapshotStates) {
+    if (state.name in evidence || state.name in detectMs ||
+        state.name in errors) {
+      note(state.name);
+    }
+  }
+  for (const name of Object.keys(evidence)) note(name);
+  for (const name of Object.keys(detectMs)) note(name);
+  for (const name of Object.keys(errors)) note(name);
+  if (!names.length) return null;
+  const candidates = new Set(cycle.candidates || []);
+  const groups = el("div", undefined, "evidence-groups");
+  for (const name of names) {
+    const group = el("section", undefined, "evidence-group");
+    if (name === cycle.observed) group.classList.add("observed");
+    const head = el("div", undefined, "evidence-head");
+    const title = el("h4", labels.get(name) || name);
+    head.append(title);
+    if (labels.get(name) && labels.get(name) !== name) {
+      head.append(el("span", name, "evidence-state-name"));
+    }
+    if (name !== cycle.observed && candidates.has(name)) {
+      head.append(el("span", "candidate", "badge"));
+    }
+    if (name in detectMs) {
+      head.append(el("span", detectMs[name].toFixed(2) + " ms",
+                     "detector-time"));
+    }
+    group.append(head);
+    const rows = Object.entries(evidence[name] || {}).map(
+      ([label, held]) => [label, held ? "held" : "missed",
+                          held ? "held" : "missed"]);
+    if (rows.length) {
+      group.append(table(rows));
+    } else {
+      group.append(el("p", "No checks reported.", "evidence-empty"));
+    }
+    if (name in errors) {
+      group.append(el("p", "Detector error: " + errors[name],
+                      "detector-error"));
+    }
+    groups.append(group);
+  }
+  return groups;
+}
+
 function renderCycle(detail) {
   cycleEl.replaceChildren();
   const cycles = detail.cycles || [];
@@ -392,24 +524,9 @@ function renderCycle(detail) {
     ["act ms", cycle.act_ms === null ? "-" : cycle.act_ms.toFixed(2)],
     ["dropped", String(detail.dropped || 0)],
   ]));
-  const evidenceRows = [];
-  for (const [state, evidence] of Object.entries(cycle.evidence || {})) {
-    for (const [label, held] of Object.entries(evidence)) {
-      evidenceRows.push([state + ": " + label, held ? "held" : "missed",
-                         held ? "held" : "missed"]);
-    }
-  }
-  if (evidenceRows.length) {
-    cycleEl.append(el("h3", "Evidence"), table(evidenceRows));
-  }
-  const detectRows = Object.entries(cycle.detect_ms || {})
-    .map(([state, ms]) => [state, ms.toFixed(2) + " ms"]);
-  if (detectRows.length) {
-    cycleEl.append(el("h3", "Detector time"), table(detectRows));
-  }
-  const errorRows = Object.entries(cycle.detector_errors || {});
-  if (errorRows.length) {
-    cycleEl.append(el("h3", "Detector errors"), table(errorRows));
+  const evidence = renderEvidence(detail, cycle);
+  if (evidence) {
+    cycleEl.append(el("h3", "Evidence by state"), evidence);
   }
 }
 

@@ -107,6 +107,11 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
             {"source": "form", "target": "sent", "label": "submit"}
         ]
         assert detail["dynamic_edges"] == []
+        assert detail["last_transition"] == {
+            "source": "form",
+            "target": "sent",
+            "seq": 2,
+        }
 
 
 def test_machine_completes_with_dashboard_dead() -> None:
@@ -239,6 +244,7 @@ def test_server_serves_page_and_assets() -> None:
         assert "/assets/index.css" in page
         assert page.index("/assets/cytoscape.min.js") < page.index("/assets/index.js")
         assert "Cytoscape.js 3.35.1" in page
+        assert "Blue: previous state and the last" in page
         assert "/assets/cytoscape.LICENSE.txt" in page
         assert "http://" not in page
         assert "https://" not in page
@@ -250,6 +256,9 @@ def test_server_serves_page_and_assets() -> None:
         assert "#graph" in style
         assert "clamp(15rem, 42vh, 30rem)" in style
         assert ".graph-legend" in style
+        assert ".evidence-groups" in style
+        assert ".evidence-group.observed" in style
+        assert ".detector-time" in style
         with urllib.request.urlopen(
             f"{server.url}/assets/index.js", timeout=5
         ) as response:
@@ -264,6 +273,13 @@ def test_server_serves_page_and_assets() -> None:
         assert "graph.fit(undefined, 32)" in script
         assert '"priority " + priority' in script
         assert "edge.dynamic" in script
+        assert "node.previous" in script
+        assert "edge.last-transition" in script
+        assert "detail.last_transition" in script
+        assert "renderEvidence" in script
+        assert "Evidence by state" in script
+        assert "detector-time" in script
+        assert 'state + ": " + label' not in script
         assert "Near misses" in script
         assert "http://" not in script
         assert "https://" not in script
@@ -353,6 +369,43 @@ def test_store_derives_dynamic_edges_like_the_library() -> None:
     detail = store.detail("r1")
     assert detail is not None
     assert detail["dynamic_edges"] == [{"source": "b", "target": "c", "count": 2}]
+
+
+def test_store_tracks_last_transition_apart_from_bounded_cycles() -> None:
+    store = DashboardStore(max_cycles_per_run=2)
+
+    def envelope(seq: int, observed: str | None) -> dict[str, Any]:
+        return {
+            "run_id": "r1",
+            "seq": seq,
+            "ts": time.time(),
+            "cycle": {"observed": observed, "outcome": "none"},
+        }
+
+    store.ingest(
+        "r1",
+        {
+            "machine": "demo",
+            "snapshot": None,
+            "cycles": [
+                envelope(1, "a"),
+                envelope(2, "b"),  # last transition, then cycles fall off
+                envelope(3, "b"),  # staying is not a transition
+                envelope(4, None),  # unknown keeps the last move
+                envelope(6, "c"),  # dropped seq: direct move unobserved
+            ],
+            "dropped": 1,
+            "closed": True,
+        },
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    assert [c["seq"] for c in detail["cycles"]] == [4, 6]
+    assert detail["last_transition"] == {
+        "source": "a",
+        "target": "b",
+        "seq": 2,
+    }
 
 
 def test_store_bounds_runs_and_cycles() -> None:

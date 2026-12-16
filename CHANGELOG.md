@@ -21,9 +21,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is standard library only like the core.
   `python -m expect_observe_dashboard` serves a
   local page listing executions, drawing the declared graph with
-  the latest observed state lit, deriving dynamic edges from the
-  observed flow, and showing the current cycle with its evidence
-  and near misses on unknown. `DashboardReporter` and
+  the current state, the previous state, and the last transition
+  lit, deriving dynamic edges from the observed flow, and
+  showing the current cycle with its evidence grouped by state,
+  detector time with its group, and near misses on unknown. `DashboardReporter` and
   `AsyncDashboardReporter` receive a `MachineSnapshot` from
   `machine.snapshot()`, or just the server URL for an
   observed-only graph, never the machine itself, and are
@@ -38,9 +39,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Cytoscape.js 3.35.1, vendored with its MIT license for offline
   use and no CDN, with a directed `breadthfirst` layout running
   left to right, the canvas sized to the graph and fitted to it
-  with a margin, the latest observed state lit, final states
-  double-bordered, priority written on every state, and dynamic
-  edges dashed.
+  with a margin, the current state lit green, the previous
+  state and last transition blue, final states double-bordered,
+  priority written on every state, and dynamic edges dashed.
 
 ## [0.4.0]
 
