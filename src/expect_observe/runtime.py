@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from expect_observe.errors import NoActiveRun
+from expect_observe.types import StateName
 
 
 @dataclass(frozen=True)
@@ -40,9 +41,9 @@ class Runtime:
             has not entered yet.
     """
 
-    state: str
-    previous: str | None
-    expected: tuple[str, ...]
+    state: StateName
+    previous: StateName | None
+    expected: tuple[StateName, ...]
     cycle: int
     acts_in_state: int
     seconds_in_state: float

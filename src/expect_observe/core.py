@@ -17,6 +17,7 @@ from expect_observe.state import (
 )
 from expect_observe.store import _Store
 from expect_observe.types import (
+    Cycle,
     Detection,
     Done,
     Evidence,
@@ -28,6 +29,7 @@ from expect_observe.types import (
     Outcome,
     Paused,
     RunResult,
+    StateName,
     Stay,
     UnknownState,
 )
@@ -47,18 +49,57 @@ class _RunState:
     evidence, act, and sleep, while the core reads and writes this.
     """
 
-    last: str | None = None
-    previous: str | None = None
-    expected: tuple[str, ...] | None = None
-    expected_from: str | None = None
-    cycle_expected: tuple[str, ...] = ()
+    last: StateName | None = None
+    previous: StateName | None = None
+    expected: tuple[StateName, ...] | None = None
+    expected_from: StateName | None = None
+    cycle_expected: tuple[StateName, ...] = ()
     entered_at: float | None = None
     deadline: float | None = None
-    acts: dict[str, int] = field(default_factory=dict)
+    acts: dict[StateName, int] = field(default_factory=dict)
     cycles: int = 0
     entered: bool = False
     unknown_cycles: int = 0
     unknown_episode: UnknownState | None = None
+
+
+@dataclass
+class _CycleRecord:
+    """Mutable bookkeeping for one cycle, only when reporting it.
+
+    A loop creates one per cycle only when the caller passed
+    ``on_cycle``; without a callback nothing is timed, copied, or
+    built. The loop fills it as the cycle unfolds and hands the
+    frozen :class:`Cycle` to the callback exactly once, on every
+    way out of the cycle: normal, unknown, aborted reobservation,
+    final, paused, and anomaly alike.
+    """
+
+    cycle: int
+    expected: tuple[StateName, ...] | None
+    observed: StateName | None = None
+    candidates: tuple[StateName, ...] = ()
+    evidence: ObservedEvidence = field(default_factory=dict)
+    outcome: str | None = None
+    detect_ms: dict[StateName, float] = field(default_factory=dict)
+    detector_errors: dict[StateName, str] = field(default_factory=dict)
+    act_ms: float | None = None
+    emitted: bool = False
+
+    def build(self, machine: str) -> Cycle:
+        """Freeze the record, copying every mutable field."""
+        return Cycle(
+            machine=machine,
+            cycle=self.cycle,
+            observed=self.observed,
+            candidates=self.candidates,
+            evidence={name: dict(checks) for name, checks in self.evidence.items()},
+            expected=self.expected,
+            outcome=self.outcome,
+            detect_ms=dict(self.detect_ms),
+            detector_errors=dict(self.detector_errors),
+            act_ms=self.act_ms,
+        )
 
 
 class _Core:
@@ -107,9 +148,9 @@ class _Core:
         self.evidence: ObservedEvidence = {}
         self._store = _Store(store)
         self._unknown_episodes: list[UnknownState] = []
-        self._expected_edges: set[tuple[str, str]] = set()
+        self._expected_edges: set[tuple[StateName, StateName]] = set()
         self._ran = False
-        self._paused_handoff: str | None = None
+        self._paused_handoff: StateName | None = None
         self._resume_blocked_reason = "it has not run yet"
 
     def validate(self) -> None:
@@ -153,8 +194,8 @@ class _Core:
         return _RunState(last=paused)
 
     def candidates_from_evidence(
-        self, collected: Mapping[str, Detection | None]
-    ) -> list[str]:
+        self, collected: Mapping[StateName, Detection | None]
+    ) -> list[StateName]:
         """Turn collected detector results into matching state names.
 
         A ``None`` entry marks a detector that raised: it does not
@@ -167,7 +208,7 @@ class _Core:
                 found.append(name)
         return found
 
-    def record_detection(self, name: str, result: Detection | None) -> bool:
+    def record_detection(self, name: StateName, result: Detection | None) -> bool:
         """Record one detector result as evidence; report the match.
 
         A ``None`` result marks a detector that raised: it does not
@@ -182,7 +223,7 @@ class _Core:
         self.evidence[name] = evidence
         return bool(evidence) and all(evidence.values())
 
-    def reobserve_enabled(self, current: str) -> bool:
+    def reobserve_enabled(self, current: StateName) -> bool:
         """Report whether ``current`` reobserves before acting.
 
         The state's own setting wins; ``None`` inherits the
@@ -193,10 +234,10 @@ class _Core:
 
     def decide(
         self,
-        cands: list[str],
-        last: str | None,
-        expected: str | Iterable[str] | None,
-    ) -> str:
+        cands: list[StateName],
+        last: StateName | None,
+        expected: StateName | Iterable[StateName] | None,
+    ) -> StateName:
         """Decide the observed state from candidates and history.
 
         Exactly one candidate confirms itself. With several,
@@ -218,7 +259,7 @@ class _Core:
         cands = [c for c in cands if self.states[c].priority == top]
         if len(cands) == 1:
             return cands[0]
-        reachable: set[str] = set()
+        reachable: set[StateName] = set()
         if last in self.states:
             transitions = self.states[last].transitions
             if WILDCARD in transitions:
@@ -239,7 +280,9 @@ class _Core:
             return narrowed[0]
         raise Anomaly("ambiguous", f"candidates={cands} last={last}")
 
-    def observation(self, run: _RunState, cands: list[str]) -> str | UnknownState:
+    def observation(
+        self, run: _RunState, cands: list[StateName]
+    ) -> StateName | UnknownState:
         """Decide one cycle's observation, with unknown grace.
 
         A valid candidate closes any unknown episode and is decided
@@ -273,7 +316,7 @@ class _Core:
             raise Anomaly("unknown", unknown.message)
         return unknown
 
-    def _validate_observed(self, run: _RunState, current: str) -> None:
+    def _validate_observed(self, run: _RunState, current: StateName) -> None:
         """Apply the strict contract to an observed destination.
 
         After ``Expect`` or ``Stay``, landing outside both the
@@ -346,8 +389,8 @@ class _Core:
     def runtime_snapshot(
         self,
         run: _RunState,
-        state: str,
-        expected: tuple[str, ...] | None = None,
+        state: StateName,
+        expected: tuple[StateName, ...] | None = None,
     ) -> Runtime:
         """Portrait of this cycle for ``state`` to read, never write.
 
@@ -381,7 +424,7 @@ class _Core:
             seconds_in_state=seconds,
         )
 
-    def observe_decision(self, run: _RunState, current: str) -> None:
+    def observe_decision(self, run: _RunState, current: StateName) -> None:
         """Record entering ``current``: transition, clock, budget."""
         run.cycle_expected = run.expected or ()
         run.expected = None
@@ -406,7 +449,7 @@ class _Core:
     def pre_act(
         self,
         run: _RunState,
-        current: str,
+        current: StateName,
         ctx: Any,
         should_stop: Callable[[], bool] | None,
     ) -> Finished | None:
@@ -422,7 +465,7 @@ class _Core:
             return self.finish(current, f"the job ended at final state {current!r}")
         return None
 
-    def act_guard(self, run: _RunState, current: str) -> None:
+    def act_guard(self, run: _RunState, current: StateName) -> None:
         """Enforce timeout and consume one act from the budget."""
         if run.deadline is not None and time.time() > run.deadline:
             raise Anomaly("timeout", f"stuck in {current}")
@@ -438,7 +481,7 @@ class _Core:
             )
 
     def act_decision(
-        self, run: _RunState, current: str, result: Outcome
+        self, run: _RunState, current: StateName, result: Outcome
     ) -> RunResult | None:
         """Decide what an ``act()`` outcome means for the job.
 
@@ -517,7 +560,7 @@ class _Core:
         run.deadline = None
         run.acts = {}
 
-    def finish(self, current: str, reason: str) -> Finished:
+    def finish(self, current: StateName, reason: str) -> Finished:
         """End the job in ``current``, recording why resume is refused."""
         self._paused_handoff = None
         self._resume_blocked_reason = reason
@@ -532,15 +575,17 @@ class _Core:
             self._resume_blocked_reason = f"the job ended with {type(exc).__name__}"
 
     @property
-    def observed(self) -> dict[tuple[str, str], ObservedEntry]:
+    def observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
         """Recorded transitions keyed by ``(source, target)``."""
         return self._store.observed
 
     @observed.setter
-    def observed(self, value: dict[tuple[str, str], ObservedEntry]) -> None:
+    def observed(self, value: dict[tuple[StateName, StateName], ObservedEntry]) -> None:
         self._store.observed = value
 
-    def edges(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    def edges(
+        self,
+    ) -> tuple[set[tuple[StateName, StateName]], set[tuple[StateName, StateName]]]:
         """Return declared and dynamic edges."""
         return diagrams.edges(self.states, self._store.observed, self._expected_edges)
 
@@ -575,7 +620,9 @@ class _Core:
         )
 
 
-def _expected_set(expected: str | Iterable[str] | None) -> set[str]:
+def _expected_set(
+    expected: StateName | Iterable[StateName] | None,
+) -> set[StateName]:
     """Normalize an expectation argument to a set of state names."""
     if expected is None:
         return set()

@@ -15,7 +15,7 @@ from expect_observe.state import (
     crosses_priority,
     transition_allows,
 )
-from expect_observe.types import ObservedEntry
+from expect_observe.types import ObservedEntry, StateName
 
 
 class _Store:
@@ -24,10 +24,14 @@ class _Store:
     def __init__(self, path: str | Path | None) -> None:
         """Load what a previous job recorded, if a store is configured."""
         self.path = path
-        self.observed: dict[tuple[str, str], ObservedEntry] = self._load_observed()
+        self.observed: dict[tuple[StateName, StateName], ObservedEntry] = (
+            self._load_observed()
+        )
         self.unknown_episodes: list[dict[str, Any]] = self._load_unknown_episodes()
 
-    def record(self, src: str, dst: str, states: dict[str, _StateDefinition]) -> None:
+    def record(
+        self, src: StateName, dst: StateName, states: dict[StateName, _StateDefinition]
+    ) -> None:
         """Record an observed transition and persist it if configured."""
         key = (src, dst)
         entry = self.observed.get(key, {"count": 0})
@@ -49,7 +53,9 @@ class _Store:
                 raw["_unknown_episodes"] = self.unknown_episodes
             Path(self.path).write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
-    def unknown_previous(self, states: dict[str, _StateDefinition]) -> set[str]:
+    def unknown_previous(
+        self, states: dict[StateName, _StateDefinition]
+    ) -> set[StateName]:
         """Previous states that led into a stored unknown episode."""
         return {
             str(episode["previous"])
@@ -57,11 +63,11 @@ class _Store:
             if episode.get("previous") in states
         }
 
-    def _load_observed(self) -> dict[tuple[str, str], ObservedEntry]:
+    def _load_observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
         """Load observed transitions from the store, if it exists."""
         if self.path and Path(self.path).exists():
             raw = json.loads(Path(self.path).read_text(encoding="utf-8"))
-            observed: dict[tuple[str, str], ObservedEntry] = {}
+            observed: dict[tuple[StateName, StateName], ObservedEntry] = {}
             for key, value in raw.items():
                 if key == "_unknown_episodes":
                     continue

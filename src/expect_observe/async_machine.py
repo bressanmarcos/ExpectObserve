@@ -2,16 +2,26 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
 
-from expect_observe.core import _RunState
+from expect_observe.core import _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.machine import _MachineBase
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import AsyncState, _detect_arity
-from expect_observe.types import Detection, Mode, Paused, RunResult, UnknownState
+from expect_observe.types import (
+    Cycle,
+    Detection,
+    Mode,
+    Paused,
+    RunResult,
+    StateName,
+    UnknownState,
+    _outcome_label,
+)
 
 logger = logging.getLogger("expect_observe")
 
@@ -83,7 +93,7 @@ class AsyncMachine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
         )
 
-    async def candidates(self, world: Any, ctx: Any = None) -> list[str]:
+    async def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         Detectors are awaited sequentially, in declaration order, so
@@ -100,17 +110,35 @@ class AsyncMachine(_MachineBase):
         Returns:
             Matching state names, in the order states were given.
         """
-        collected: dict[str, Detection | None] = {}
+        collected: dict[StateName, Detection | None] = {}
         for name, state in self.states.items():
             collected[name] = await self._detect_one(state, world, ctx)
         return self._core.candidates_from_evidence(collected)
 
-    async def _candidates(self, world: Any, ctx: Any, run: _RunState) -> list[str]:
-        """Candidates inside a run, each detector seeing its runtime."""
-        collected: dict[str, Detection | None] = {}
+    async def _candidates(
+        self,
+        world: Any,
+        ctx: Any,
+        run: _RunState,
+        record: _CycleRecord | None = None,
+    ) -> list[StateName]:
+        """Candidates inside a run, each detector seeing its runtime.
+
+        With a cycle record, each detector is timed into it and a
+        raising detector leaves its error type name there. Without
+        one, nothing is timed or copied. Sequential either way.
+        """
+        collected: dict[StateName, Detection | None] = {}
         for name, state in self.states.items():
             runtime = self._core.runtime_snapshot(run, name)
-            collected[name] = await self._detect_one(state, world, ctx, runtime)
+            if record is None:
+                collected[name] = await self._detect_one(state, world, ctx, runtime)
+            else:
+                started = time.perf_counter()
+                collected[name] = await self._detect_one(
+                    state, world, ctx, runtime, record, name
+                )
+                record.detect_ms[name] = (time.perf_counter() - started) * 1000
         return self._core.candidates_from_evidence(collected)
 
     async def _detect_one(
@@ -119,12 +147,16 @@ class AsyncMachine(_MachineBase):
         world: Any,
         ctx: Any,
         runtime: Runtime | None = None,
+        record: _CycleRecord | None = None,
+        name: StateName = "",
     ) -> Detection | None:
         """Run one detector; a raising detector simply does not match.
 
         Inside a run the detector reads its cycle through
         :func:`get_runtime`; the context variable is scoped to this
         task, so concurrent machines never see each other's cycle.
+        With a cycle record, a raising detector also leaves its
+        error type name in the record, never its message.
         """
         try:
             detect = cast("Callable[..., Any]", state.detect)
@@ -136,24 +168,60 @@ class AsyncMachine(_MachineBase):
                 if _detect_arity(detect) >= 2:
                     return cast("Detection", await detect(world, ctx))
                 return cast("Detection", await detect(world))
-        except Exception:  # a raising detector simply does not match
+        except Exception as exc:  # a raising detector simply does not match
+            if record is not None:
+                record.detector_errors[name] = type(exc).__name__
             return None
 
     async def _still_observed(
-        self, current: str, world: Any, ctx: Any, run: _RunState
+        self,
+        current: StateName,
+        world: Any,
+        ctx: Any,
+        run: _RunState,
+        record: _CycleRecord | None = None,
     ) -> bool:
-        """Reobserve ``current`` right before its ``act()``, as sync."""
+        """Reobserve ``current`` right before its ``act()``, as sync.
+
+        With a cycle record, the reobservation time adds to the
+        state's ``detect_ms`` entry and a raising detector leaves
+        its error type name in the record.
+        """
         runtime = self._core.runtime_snapshot(run, current, expected=run.cycle_expected)
-        result = await self._detect_one(self.states[current], world, ctx, runtime)
+        if record is None:
+            result = await self._detect_one(self.states[current], world, ctx, runtime)
+        else:
+            started = time.perf_counter()
+            result = await self._detect_one(
+                self.states[current], world, ctx, runtime, record, current
+            )
+            elapsed = (time.perf_counter() - started) * 1000
+            record.detect_ms[current] = record.detect_ms.get(current, 0.0) + elapsed
         return self._core.record_detection(current, result)
+
+    async def _emit_cycle(
+        self,
+        on_cycle: Callable[[Cycle], Awaitable[None]] | None,
+        record: _CycleRecord | None,
+    ) -> None:
+        """Hand one finished cycle to the callback, exactly once.
+
+        Marked emitted before the call, so a callback that raises
+        is never retried: it ends the run, loudly, instead of a
+        journal silently missing cycles.
+        """
+        if on_cycle is None or record is None or record.emitted:
+            return
+        record.emitted = True
+        await on_cycle(record.build(self.name))
 
     async def infer(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Observe the current state. The world decides.
 
         The async twin of :meth:`Machine.infer`: the uniqueness guard
@@ -179,10 +247,10 @@ class AsyncMachine(_MachineBase):
     async def observe(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
         The async twin of :meth:`Machine.observe`, preferred name
@@ -215,6 +283,7 @@ class AsyncMachine(_MachineBase):
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
+        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
@@ -253,6 +322,13 @@ class AsyncMachine(_MachineBase):
                 unknown episode, on its first cycle, as in
                 :meth:`Machine.run`. Without it the episode warns on
                 the ``expect_observe`` logger.
+            on_cycle: Optional async callback invoked once per cycle
+                with the frozen :class:`Cycle` record, awaited like
+                ``on_unknown`` and ``on_handoff``, on every way out
+                of a cycle and before the other callbacks, as in
+                :meth:`Machine.run`. Without it nothing is timed,
+                copied, or built. A callback that raises ends the
+                run and is never retried.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -277,6 +353,7 @@ class AsyncMachine(_MachineBase):
             sleep,
             on_handoff,
             on_unknown,
+            on_cycle,
             run,
         )
 
@@ -291,6 +368,7 @@ class AsyncMachine(_MachineBase):
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
+        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
 
@@ -318,6 +396,9 @@ class AsyncMachine(_MachineBase):
                 handoff pause inside this call, as in :meth:`run`.
             on_unknown: Optional async unknown-episode callback, as
                 in :meth:`run`.
+            on_cycle: Optional async per-cycle callback, as in
+                :meth:`run`. Cycle numbering restarts in this
+                stretch.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -340,6 +421,7 @@ class AsyncMachine(_MachineBase):
             sleep,
             on_handoff,
             on_unknown,
+            on_cycle,
             run,
         )
 
@@ -354,60 +436,103 @@ class AsyncMachine(_MachineBase):
         sleep: Callable[[float], Awaitable[None]],
         on_handoff: Callable[[Paused], Awaitable[bool]] | None,
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None,
+        on_cycle: Callable[[Cycle], Awaitable[None]] | None,
         run: _RunState,
     ) -> RunResult:
         """Async loop: collect evidence, act, callback, sleep.
 
         Every decision comes from the shared core; this loop only
         does what is asynchronous by nature. Evidence collection is
-        sequential, in declaration order.
+        sequential, in declaration order. With ``on_cycle``, each
+        turn fills a cycle record as it unfolds and emits it exactly
+        once on every way out, before the other callbacks and the
+        pause between cycles. Without it, no record exists and
+        nothing is timed or copied.
         """
         core = self._core
         try:
             while max_cycles is None or run.cycles < max_cycles:
                 run.cycles += 1
-                try:
-                    candidates = await self._candidates(world, ctx, run)
-                    observed = core.observation(run, candidates)
-                except Anomaly as e:
-                    if on_anomaly:
-                        on_anomaly(e)
-                    raise
-                if isinstance(observed, UnknownState):
-                    if observed.cycles == 1:
-                        if on_unknown is not None:
-                            await on_unknown(observed)
-                        else:
-                            logger.warning("%s", observed.message)
-                    await sleep(poll)
-                    continue
-                current = observed
-                core.observe_decision(run, current)
-                finished = core.pre_act(run, current, ctx, should_stop)
-                if finished is not None:
-                    return finished
-                if core.reobserve_enabled(current) and not await self._still_observed(
-                    current, world, ctx, run
-                ):
-                    # The world changed between observation and
-                    # action: never act on a stale state, consume no
-                    # budget, and restart observing at once.
-                    continue
-                core.act_guard(run, current)
-                runtime = core.runtime_snapshot(
-                    run, current, expected=run.cycle_expected
+                record = (
+                    _CycleRecord(cycle=run.cycles, expected=run.expected)
+                    if on_cycle is not None
+                    else None
                 )
-                with _runtime_scope(runtime):
-                    outcome = await self.states[current].act(world, ctx)
-                decision = core.act_decision(run, current, outcome)
-                if isinstance(decision, Paused):
-                    if on_handoff is not None and await on_handoff(decision):
-                        core.handoff_resolved(run)
+                try:
+                    candidates = await self._candidates(world, ctx, run, record)
+                    if record is not None:
+                        record.candidates = tuple(candidates)
+                        record.evidence = {
+                            name: dict(checks) for name, checks in core.evidence.items()
+                        }
+                    try:
+                        observed = core.observation(run, candidates)
+                    except Anomaly as e:
+                        await self._emit_cycle(on_cycle, record)
+                        if on_anomaly:
+                            on_anomaly(e)
+                        raise
+                    if isinstance(observed, UnknownState):
+                        await self._emit_cycle(on_cycle, record)
+                        if observed.cycles == 1:
+                            if on_unknown is not None:
+                                await on_unknown(observed)
+                            else:
+                                logger.warning("%s", observed.message)
+                        await sleep(poll)
                         continue
-                    return core.pause(decision)
-                if decision is not None:
-                    return decision
-                await sleep(poll)
+                    current = observed
+                    if record is not None:
+                        record.observed = current
+                    core.observe_decision(run, current)
+                    finished = core.pre_act(run, current, ctx, should_stop)
+                    if finished is not None:
+                        await self._emit_cycle(on_cycle, record)
+                        return finished
+                    if core.reobserve_enabled(
+                        current
+                    ) and not await self._still_observed(
+                        current, world, ctx, run, record
+                    ):
+                        # The world changed between observation and
+                        # action: never act on a stale state, consume no
+                        # budget, and restart observing at once.
+                        if record is not None:
+                            record.outcome = "aborted"
+                        await self._emit_cycle(on_cycle, record)
+                        continue
+                    core.act_guard(run, current)
+                    runtime = core.runtime_snapshot(
+                        run, current, expected=run.cycle_expected
+                    )
+                    if record is None:
+                        with _runtime_scope(runtime):
+                            outcome = await self.states[current].act(world, ctx)
+                    else:
+                        started = time.perf_counter()
+                        try:
+                            with _runtime_scope(runtime):
+                                outcome = await self.states[current].act(world, ctx)
+                        finally:
+                            record.act_ms = (time.perf_counter() - started) * 1000
+                        record.outcome = _outcome_label(outcome)
+                    decision = core.act_decision(run, current, outcome)
+                    await self._emit_cycle(on_cycle, record)
+                    if isinstance(decision, Paused):
+                        if on_handoff is not None and await on_handoff(decision):
+                            core.handoff_resolved(run)
+                            continue
+                        return core.pause(decision)
+                    if decision is not None:
+                        return decision
+                    await sleep(poll)
+                except BaseException:
+                    # Anomaly, a raising action or callback: the
+                    # cycle still reports, once, before the failure
+                    # ends the job. An already emitted record is
+                    # not repeated.
+                    await self._emit_cycle(on_cycle, record)
+                    raise
             raise Anomaly("max_cycles", str(max_cycles))
         except BaseException as exc:
             core.fail(exc)

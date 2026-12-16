@@ -43,10 +43,14 @@ print(machine.evidence)
 
 A state matches when every check is true. The types:
 
-- `Evidence`: one state's named checks, `dict[str, bool]`.
+- `StateName`: a state's name, a plain alias for `str`, so
+  signatures say where a string names a state.
+- `Evidence`: one state's named checks, `dict[str, bool]`, keyed
+  by check label.
 - `Detection`: what `detect()` returns, `bool | Evidence`.
-- `ObservedEvidence`: every state's evidence in one observation.
-  That is `machine.evidence` above.
+- `ObservedEvidence`: every state's evidence in one observation,
+  `dict[StateName, Evidence]`, keyed by state name. That is
+  `machine.evidence` above.
 
 When a page changes and evidence stops matching, the failing check
 names itself in logs, unknown episodes, and anomalies. That is the
@@ -210,5 +214,102 @@ Concurrent async machines each see their own snapshot. Outside a
 run there is no cycle to describe, and the call raises
 `NoActiveRun` instead of inventing one. A state that never calls
 it stays pure and testable in isolation.
+
+## Observe every cycle
+
+`get_runtime()` is for a state inside the cycle. `on_cycle` is for
+the caller after it: pass a callback to `run()` or `resume()` and
+every turn of the loop reports one frozen `Cycle`, unknown,
+aborted, final, paused, and anomaly turns included, before
+`on_unknown`, `on_anomaly`, `on_handoff`, and the pause between
+cycles.
+
+```python
+import io
+import json
+from dataclasses import asdict
+
+from expect_observe import Expect, Machine, State
+
+
+class Form(State):
+    name = "form"
+    transitions = {"sent": "submit"}
+
+    def detect(self, world):
+        return {"form shown": world["stage"] == "form"}
+
+    def act(self, world, ctx):
+        world["stage"] = "sent"
+        return Expect("sent")
+
+
+class Sent(State):
+    name = "sent"
+    final = True
+
+    def detect(self, world):
+        return world["stage"] == "sent"
+
+
+journal = io.StringIO()
+
+
+def write_cycle(cycle):
+    journal.write(json.dumps(asdict(cycle)) + "\n")
+
+
+machine = Machine("demo", states=[Form(), Sent()])
+machine.run({"stage": "form"}, ctx={}, poll=0, on_cycle=write_cycle)
+print([json.loads(line)["observed"] for line in journal.getvalue().splitlines()])
+print([json.loads(line)["outcome"] for line in journal.getvalue().splitlines()])
+```
+
+The journal is yours. The library opens no file, picks no format,
+and rotates nothing: `write_cycle` above writes JSONL to a buffer,
+and an application writes it to its own file, store, or log
+pipeline, with whatever retention it wants. A `Cycle` carries
+names, booleans, durations, and error type names only, never the
+world, the context, or an exception message, so a line is safe to
+log by construction.
+
+Its fields:
+
+- `machine`, `cycle`: which machine, and the turn number in this
+  stretch of the job, from 1. `resume()` renumbers.
+- `observed`: the confirmed state, or `None` when none was
+  confirmed, as on an unknown or ambiguous turn.
+- `candidates`: every state whose `detect()` matched, before
+  priority, history, and expectation broke the tie.
+- `evidence`: named checks from every state at observation. The
+  check that failed by one condition names itself, including on
+  the turn that went unknown.
+- `expected`: destinations the previous action expected when the
+  turn started, or `None`.
+- `outcome`: what the turn did, as a string a journal line needs
+  no formatting for: `"expect:a,b"`, `"stay"`, `"done"`, `"none"`
+  when `act()` returned `None`, `"aborted"` when reobservation
+  found the state gone and the action never ran, and `None` when
+  `act()` did not run at all.
+- `detect_ms`: `dict[StateName, float]`, milliseconds per
+  detector keyed by state name, reobservation included in the
+  observed state's entry. A slow detector names itself.
+- `detector_errors`: `dict[StateName, str]`, keyed by state name
+  to the exception type name for detectors that raised. A raising
+  detector does not match, and now it is not silent.
+- `act_ms`: milliseconds `act()` took, or `None`.
+
+The sequence of `evidence` and `expected` lines is enough to
+replay the observation decision offline, in a test, without the
+world: which candidates matched, what was expected, and what was
+observed are all in the record. There is no replay function; the
+recorded data is the format, and the caller builds the replay its
+tests need.
+
+Without `on_cycle`, nothing is timed, copied, or built. With one,
+a callback that raises ends the run and is never retried: a
+journal that fails silently is worse than a run that fails loudly.
+On `AsyncMachine`, `on_cycle` is an async callback, awaited like
+`on_unknown` and `on_handoff`.
 
 Next: [Browser automation](browser-automation.md).

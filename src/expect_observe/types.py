@@ -16,6 +16,16 @@ expected name that is not a state in the machine. After ``None``
 nothing was expected, so any destination is accepted in either mode.
 """
 
+StateName = str
+"""Name of a state, as declared in its ``name`` attribute.
+
+A plain alias for ``str``, so signatures say where a string is a
+state name and where it is a label, a message, or a machine name.
+It carries no validation: a name that is not a state in the
+machine is rejected where it always was, at construction or by
+strict observation.
+"""
+
 ObservedEntry = dict[str, Any]
 """One recorded transition: count, last_seen timestamp, dynamic flag."""
 
@@ -36,7 +46,7 @@ The machine normalizes it internally to one-check evidence named
 after the state, so aggregated evidence always has the same shape.
 """
 
-ObservedEvidence = dict[str, Evidence]
+ObservedEvidence = dict[StateName, Evidence]
 """Evidence from every state in one observation, keyed by state name."""
 
 
@@ -62,9 +72,9 @@ class Expect:
             order given, without duplicates.
     """
 
-    targets: tuple[str, ...]
+    targets: tuple[StateName, ...]
 
-    def __init__(self, *targets: str) -> None:
+    def __init__(self, *targets: StateName) -> None:
         """Name one or more acceptable destination states."""
         if not targets:
             raise ValueError("Expect needs at least one target state")
@@ -73,7 +83,7 @@ class Expect:
         object.__setattr__(self, "targets", tuple(dict.fromkeys(targets)))
 
     @property
-    def target(self) -> str:
+    def target(self) -> StateName:
         """The first expected destination, for the single-target form."""
         return self.targets[0]
 
@@ -142,8 +152,8 @@ class UnknownState:
             evidence at the end.
     """
 
-    previous: str | None
-    expected: tuple[str, ...] | None
+    previous: StateName | None
+    expected: tuple[StateName, ...] | None
     cycles: int
     grace_cycles: int
     evidence: ObservedEvidence
@@ -162,7 +172,7 @@ class Finished:
             through within the grace budget, oldest first.
     """
 
-    state: str
+    state: StateName
     unknown_episodes: tuple[UnknownState, ...] = ()
 
 
@@ -185,10 +195,95 @@ class Paused:
             through within the grace budget, oldest first.
     """
 
-    state: str
+    state: StateName
     need: str
     unknown_episodes: tuple[UnknownState, ...] = ()
 
 
 RunResult = Finished | Paused
 """What ``run()`` and ``resume()`` return: ended, or paused at a handoff."""
+
+
+@dataclass(frozen=True)
+class Cycle:
+    """One turn of the loop, reported through ``on_cycle``.
+
+    The library hands this value to the caller and keeps nothing:
+    writing a journal, in JSONL or any other format, rotating it,
+    and shipping it anywhere are the caller's job, in the caller's
+    application. The record carries names, booleans, durations, and
+    error type names only, never the world, the context, or an
+    exception message, so it is safe to log by construction. The
+    sequence of ``evidence`` and ``expected`` over a job is enough
+    to replay the observation decision offline, in a test, without
+    the world; there is no replay function, the data is the format.
+
+    Attributes:
+        machine: Name of the machine that ran the cycle.
+        cycle: Cycle number in this stretch of the job, from 1.
+            ``resume()`` starts a new stretch, so numbering restarts.
+        observed: State confirmed by observation this cycle, or
+            ``None`` when no state was confirmed: an unknown cycle,
+            or an observation anomaly such as ``ambiguous``.
+        candidates: States whose ``detect()`` matched, before
+            priority, history, and expectation broke any tie, in
+            declaration order.
+        evidence: Named evidence from every state at observation,
+            keyed by state name. A state whose detector raised has
+            no entry; see ``detector_errors``. A check that failed
+            by one condition stays readable here, including on the
+            cycle that went unknown or ambiguous.
+        expected: Destinations the previous action expected when
+            the cycle started, or ``None`` when nothing was
+            expected.
+        outcome: What the cycle did, as a plain string so a journal
+            line needs no formatting: ``"expect:a,b"`` naming the
+            expected destinations, ``"stay"``, ``"done"``,
+            ``"none"`` when ``act()`` returned ``None``, and
+            ``"aborted"`` when reobservation found the state gone
+            and the action never ran. ``None`` means ``act()`` did
+            not run at all: a final state, a stop, an unknown
+            cycle, or an anomaly before the action. An ``act()``
+            return outside the outcome types reads
+            ``"invalid:<TypeName>"`` on the cycle that then raises.
+        detect_ms: Milliseconds each detector took, keyed by state
+            name, naming a slow detector without a timeout per
+            check. Reobservation before ``act()`` adds its time to
+            the observed state's entry.
+        detector_errors: State name to exception type name for
+            detectors that raised, during observation or
+            reobservation. A raising detector does not match; this
+            is where that stops being silent.
+        act_ms: Milliseconds ``act()`` took, or ``None`` when it
+            did not run.
+    """
+
+    machine: str
+    cycle: int
+    observed: StateName | None
+    candidates: tuple[StateName, ...]
+    evidence: ObservedEvidence
+    expected: tuple[StateName, ...] | None
+    outcome: str | None
+    detect_ms: dict[StateName, float]
+    detector_errors: dict[StateName, str]
+    act_ms: float | None
+
+
+def _outcome_label(outcome: Outcome) -> str:
+    """Name an ``act()`` outcome for a cycle record.
+
+    A string, not the typed value: ``"none"`` for an action that
+    expected nothing must stay distinct from no action at all,
+    which the record spells ``None``, and a journal line should
+    serialize without the caller formatting anything.
+    """
+    if outcome is None:
+        return "none"
+    if isinstance(outcome, Expect):
+        return "expect:" + ",".join(outcome.targets)
+    if isinstance(outcome, Stay):
+        return "stay"
+    if isinstance(outcome, Done):
+        return "done"
+    return f"invalid:{type(outcome).__name__}"

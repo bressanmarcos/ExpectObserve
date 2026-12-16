@@ -6,18 +6,21 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Self, cast
 
-from expect_observe.core import _Core, _RunState
+from expect_observe.core import _Core, _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import State, _detect_arity, _StateDefinition
 from expect_observe.types import (
+    Cycle,
     Detection,
     Mode,
     ObservedEntry,
     ObservedEvidence,
     Paused,
     RunResult,
+    StateName,
     UnknownState,
+    _outcome_label,
 )
 
 logger = logging.getLogger("expect_observe")
@@ -113,12 +116,12 @@ class _MachineBase:
         return self._core.perpetual
 
     @property
-    def states(self) -> dict[str, Any]:
+    def states(self) -> dict[StateName, Any]:
         """State instances by name, in the order given."""
         return self._core.states
 
     @states.setter
-    def states(self, value: dict[str, Any]) -> None:
+    def states(self, value: dict[StateName, Any]) -> None:
         self._core.states = value
 
     @property
@@ -131,12 +134,12 @@ class _MachineBase:
         self._core.evidence = value
 
     @property
-    def observed(self) -> dict[tuple[str, str], ObservedEntry]:
+    def observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
         """Recorded transitions keyed by ``(source, target)``."""
         return self._core.observed
 
     @observed.setter
-    def observed(self, value: dict[tuple[str, str], ObservedEntry]) -> None:
+    def observed(self, value: dict[tuple[StateName, StateName], ObservedEntry]) -> None:
         self._core.observed = value
 
     def validate(self) -> Self:
@@ -156,7 +159,9 @@ class _MachineBase:
         self._core.validate()
         return self
 
-    def edges(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    def edges(
+        self,
+    ) -> tuple[set[tuple[StateName, StateName]], set[tuple[StateName, StateName]]]:
         """Return declared and dynamic edges.
 
         Returns:
@@ -296,7 +301,7 @@ class Machine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
         )
 
-    def candidates(self, world: Any, ctx: Any = None) -> list[str]:
+    def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         A state whose ``detect()`` raises is treated as not matching.
@@ -318,14 +323,30 @@ class Machine(_MachineBase):
         }
         return self._core.candidates_from_evidence(collected)
 
-    def _candidates(self, world: Any, ctx: Any, run: _RunState) -> list[str]:
-        """Candidates inside a run, each detector seeing its runtime."""
-        collected = {
-            name: self._detect_one(
-                state, world, ctx, self._core.runtime_snapshot(run, name)
-            )
-            for name, state in self.states.items()
-        }
+    def _candidates(
+        self,
+        world: Any,
+        ctx: Any,
+        run: _RunState,
+        record: _CycleRecord | None = None,
+    ) -> list[StateName]:
+        """Candidates inside a run, each detector seeing its runtime.
+
+        With a cycle record, each detector is timed into it and a
+        raising detector leaves its error type name there. Without
+        one, nothing is timed or copied.
+        """
+        collected: dict[StateName, Detection | None] = {}
+        for name, state in self.states.items():
+            runtime = self._core.runtime_snapshot(run, name)
+            if record is None:
+                collected[name] = self._detect_one(state, world, ctx, runtime)
+            else:
+                started = time.perf_counter()
+                collected[name] = self._detect_one(
+                    state, world, ctx, runtime, record, name
+                )
+                record.detect_ms[name] = (time.perf_counter() - started) * 1000
         return self._core.candidates_from_evidence(collected)
 
     def _detect_one(
@@ -334,12 +355,17 @@ class Machine(_MachineBase):
         world: Any,
         ctx: Any,
         runtime: Runtime | None = None,
+        record: _CycleRecord | None = None,
+        name: StateName = "",
     ) -> Detection | None:
         """Run one detector; a raising detector simply does not match.
 
         Inside a run the detector reads its cycle through
         :func:`get_runtime`; outside one there is no snapshot and
-        the call raises :class:`NoActiveRun` in the detector.
+        the call raises :class:`NoActiveRun` in the detector. With
+        a cycle record, a raising detector also leaves its error
+        type name in the record, and nowhere else: the exception
+        message never enters a cycle.
         """
         try:
             detect = cast("Callable[..., Any]", state.detect)
@@ -351,29 +377,64 @@ class Machine(_MachineBase):
                 if _detect_arity(detect) >= 2:
                     return cast("Detection", detect(world, ctx))
                 return cast("Detection", detect(world))
-        except Exception:  # a raising detector simply does not match
+        except Exception as exc:  # a raising detector simply does not match
+            if record is not None:
+                record.detector_errors[name] = type(exc).__name__
             return None
 
     def _still_observed(
-        self, current: str, world: Any, ctx: Any, run: _RunState
+        self,
+        current: StateName,
+        world: Any,
+        ctx: Any,
+        run: _RunState,
+        record: _CycleRecord | None = None,
     ) -> bool:
         """Reobserve ``current`` right before its ``act()``.
 
         True means the state still matches and the action may run.
         False means the world moved on: the action is aborted and
-        the cycle restarts from a fresh observation.
+        the cycle restarts from a fresh observation. With a cycle
+        record, the reobservation time adds to the state's
+        ``detect_ms`` entry and a raising detector leaves its
+        error type name in the record.
         """
         runtime = self._core.runtime_snapshot(run, current, expected=run.cycle_expected)
-        result = self._detect_one(self.states[current], world, ctx, runtime)
+        if record is None:
+            result = self._detect_one(self.states[current], world, ctx, runtime)
+        else:
+            started = time.perf_counter()
+            result = self._detect_one(
+                self.states[current], world, ctx, runtime, record, current
+            )
+            elapsed = (time.perf_counter() - started) * 1000
+            record.detect_ms[current] = record.detect_ms.get(current, 0.0) + elapsed
         return self._core.record_detection(current, result)
+
+    def _emit_cycle(
+        self,
+        on_cycle: Callable[[Cycle], None] | None,
+        record: _CycleRecord | None,
+    ) -> None:
+        """Hand one finished cycle to the callback, exactly once.
+
+        Marked emitted before the call, so a callback that raises
+        is never retried: it ends the run, loudly, instead of a
+        journal silently missing cycles. A job that ends this way
+        cannot resume, like any other failure inside the loop.
+        """
+        if on_cycle is None or record is None or record.emitted:
+            return
+        record.emitted = True
+        on_cycle(record.build(self.name))
 
     def infer(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Observe the current state. The world decides.
 
         Exactly one candidate confirms itself as the observed state.
@@ -401,10 +462,10 @@ class Machine(_MachineBase):
     def observe(
         self,
         world: Any,
-        last: str | None = None,
-        expected: str | Iterable[str] | None = None,
+        last: StateName | None = None,
+        expected: StateName | Iterable[StateName] | None = None,
         ctx: Any = None,
-    ) -> str:
+    ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
         This is the preferred name for :meth:`infer`, kept as an alias
@@ -439,6 +500,7 @@ class Machine(_MachineBase):
         sleep: Callable[[float], None] = time.sleep,
         on_handoff: Callable[[Paused], bool] | None = None,
         on_unknown: Callable[[UnknownState], None] | None = None,
+        on_cycle: Callable[[Cycle], None] | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
@@ -529,6 +591,19 @@ class Machine(_MachineBase):
                 way the job rides through up to
                 ``unknown_grace_cycles`` unknown cycles before the
                 ``unknown`` anomaly.
+            on_cycle: Optional callback invoked once per cycle with
+                the frozen :class:`Cycle` record of that turn:
+                observed state, candidates, evidence, expectation,
+                outcome, detector times and error type names, and
+                action time. It fires on every way out of a cycle,
+                unknown, aborted reobservation, final, paused, and
+                anomaly included, before ``on_unknown``,
+                ``on_anomaly``, ``on_handoff``, and the pause
+                between cycles. Writing a journal from it is the
+                caller's job; the library opens no file. Without a
+                callback nothing is timed, copied, or built. A
+                callback that raises ends the run and is never
+                retried.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -556,6 +631,7 @@ class Machine(_MachineBase):
             sleep,
             on_handoff,
             on_unknown,
+            on_cycle,
             run,
         )
 
@@ -570,6 +646,7 @@ class Machine(_MachineBase):
         sleep: Callable[[float], None] = time.sleep,
         on_handoff: Callable[[Paused], bool] | None = None,
         on_unknown: Callable[[UnknownState], None] | None = None,
+        on_cycle: Callable[[Cycle], None] | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
 
@@ -612,6 +689,9 @@ class Machine(_MachineBase):
                 false, or no callback, returns :class:`Paused` again.
             on_unknown: Optional unknown-episode callback, as in
                 :meth:`run`.
+            on_cycle: Optional per-cycle callback, as in
+                :meth:`run`. Cycle numbering restarts in this
+                stretch.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -636,6 +716,7 @@ class Machine(_MachineBase):
             sleep,
             on_handoff,
             on_unknown,
+            on_cycle,
             run,
         )
 
@@ -650,58 +731,100 @@ class Machine(_MachineBase):
         sleep: Callable[[float], None],
         on_handoff: Callable[[Paused], bool] | None,
         on_unknown: Callable[[UnknownState], None] | None,
+        on_cycle: Callable[[Cycle], None] | None,
         run: _RunState,
     ) -> RunResult:
         """Sync loop: collect evidence, act, callback, sleep.
 
         Every decision comes from the shared core; this loop only
-        does what is synchronous by nature.
+        does what is synchronous by nature. With ``on_cycle``, each
+        turn fills a cycle record as it unfolds and emits it exactly
+        once on every way out, before the other callbacks and the
+        pause between cycles. Without it, no record exists and
+        nothing is timed or copied.
         """
         core = self._core
         try:
             while max_cycles is None or run.cycles < max_cycles:
                 run.cycles += 1
-                try:
-                    observed = core.observation(run, self._candidates(world, ctx, run))
-                except Anomaly as e:
-                    if on_anomaly:
-                        on_anomaly(e)
-                    raise
-                if isinstance(observed, UnknownState):
-                    if observed.cycles == 1:
-                        if on_unknown is not None:
-                            on_unknown(observed)
-                        else:
-                            logger.warning("%s", observed.message)
-                    sleep(poll)
-                    continue
-                current = observed
-                core.observe_decision(run, current)
-                finished = core.pre_act(run, current, ctx, should_stop)
-                if finished is not None:
-                    return finished
-                if core.reobserve_enabled(current) and not self._still_observed(
-                    current, world, ctx, run
-                ):
-                    # The world changed between observation and
-                    # action: never act on a stale state, consume no
-                    # budget, and restart observing at once.
-                    continue
-                core.act_guard(run, current)
-                runtime = core.runtime_snapshot(
-                    run, current, expected=run.cycle_expected
+                record = (
+                    _CycleRecord(cycle=run.cycles, expected=run.expected)
+                    if on_cycle is not None
+                    else None
                 )
-                with _runtime_scope(runtime):
-                    outcome = self.states[current].act(world, ctx)
-                decision = core.act_decision(run, current, outcome)
-                if isinstance(decision, Paused):
-                    if on_handoff is not None and on_handoff(decision):
-                        core.handoff_resolved(run)
+                try:
+                    candidates = self._candidates(world, ctx, run, record)
+                    if record is not None:
+                        record.candidates = tuple(candidates)
+                        record.evidence = {
+                            name: dict(checks) for name, checks in core.evidence.items()
+                        }
+                    try:
+                        observed = core.observation(run, candidates)
+                    except Anomaly as e:
+                        self._emit_cycle(on_cycle, record)
+                        if on_anomaly:
+                            on_anomaly(e)
+                        raise
+                    if isinstance(observed, UnknownState):
+                        self._emit_cycle(on_cycle, record)
+                        if observed.cycles == 1:
+                            if on_unknown is not None:
+                                on_unknown(observed)
+                            else:
+                                logger.warning("%s", observed.message)
+                        sleep(poll)
                         continue
-                    return core.pause(decision)
-                if decision is not None:
-                    return decision
-                sleep(poll)
+                    current = observed
+                    if record is not None:
+                        record.observed = current
+                    core.observe_decision(run, current)
+                    finished = core.pre_act(run, current, ctx, should_stop)
+                    if finished is not None:
+                        self._emit_cycle(on_cycle, record)
+                        return finished
+                    if core.reobserve_enabled(current) and not self._still_observed(
+                        current, world, ctx, run, record
+                    ):
+                        # The world changed between observation and
+                        # action: never act on a stale state, consume no
+                        # budget, and restart observing at once.
+                        if record is not None:
+                            record.outcome = "aborted"
+                        self._emit_cycle(on_cycle, record)
+                        continue
+                    core.act_guard(run, current)
+                    runtime = core.runtime_snapshot(
+                        run, current, expected=run.cycle_expected
+                    )
+                    if record is None:
+                        with _runtime_scope(runtime):
+                            outcome = self.states[current].act(world, ctx)
+                    else:
+                        started = time.perf_counter()
+                        try:
+                            with _runtime_scope(runtime):
+                                outcome = self.states[current].act(world, ctx)
+                        finally:
+                            record.act_ms = (time.perf_counter() - started) * 1000
+                        record.outcome = _outcome_label(outcome)
+                    decision = core.act_decision(run, current, outcome)
+                    self._emit_cycle(on_cycle, record)
+                    if isinstance(decision, Paused):
+                        if on_handoff is not None and on_handoff(decision):
+                            core.handoff_resolved(run)
+                            continue
+                        return core.pause(decision)
+                    if decision is not None:
+                        return decision
+                    sleep(poll)
+                except BaseException:
+                    # Anomaly, a raising action or callback, a stop
+                    # check that raised: the cycle still reports,
+                    # once, before the failure ends the job. An
+                    # already emitted record is not repeated.
+                    self._emit_cycle(on_cycle, record)
+                    raise
             raise Anomaly("max_cycles", str(max_cycles))
         except BaseException as exc:
             core.fail(exc)

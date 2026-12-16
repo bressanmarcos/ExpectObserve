@@ -21,14 +21,14 @@ from expect_observe.state import (
     transition_label,
 )
 from expect_observe.store import _Store
-from expect_observe.types import ObservedEntry
+from expect_observe.types import ObservedEntry, StateName
 
 
 def edges(
-    states: dict[str, _StateDefinition],
-    observed: dict[tuple[str, str], ObservedEntry],
-    expected: set[tuple[str, str]] | None = None,
-) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    states: dict[StateName, _StateDefinition],
+    observed: dict[tuple[StateName, StateName], ObservedEntry],
+    expected: set[tuple[StateName, StateName]] | None = None,
+) -> tuple[set[tuple[StateName, StateName]], set[tuple[StateName, StateName]]]:
     """Return declared and dynamic edges.
 
     Expected edges recorded from ``Expect`` and ``Stay`` outcomes
@@ -66,7 +66,7 @@ def edges(
 
 
 def _higher_priority_states(
-    states: dict[str, _StateDefinition],
+    states: dict[StateName, _StateDefinition],
 ) -> list[_StateDefinition]:
     """States above the lowest priority, in definition order.
 
@@ -79,24 +79,24 @@ def _higher_priority_states(
     return [s for s in states.values() if s.priority > lowest_priority]
 
 
-def _uses_priority(states: dict[str, _StateDefinition]) -> bool:
+def _uses_priority(states: dict[StateName, _StateDefinition]) -> bool:
     """Report whether more than one priority is present."""
     return len({s.priority for s in states.values()}) > 1
 
 
 def _wildcard_sources(
-    states: dict[str, _StateDefinition],
-) -> list[str]:
+    states: dict[StateName, _StateDefinition],
+) -> list[StateName]:
     """States declaring generic permission, in definition order."""
     return [name for name, s in states.items() if WILDCARD in s.transitions]
 
 
 def _any_state_ids(
-    states: dict[str, _StateDefinition],
-) -> dict[str, str]:
+    states: dict[StateName, _StateDefinition],
+) -> dict[StateName, str]:
     """Diagram node id per wildcard source, colliding with nothing."""
     taken = set(states)
-    ids: dict[str, str] = {}
+    ids: dict[StateName, str] = {}
     for src in _wildcard_sources(states):
         node = f"{src}_any"
         while node in taken:
@@ -106,7 +106,9 @@ def _any_state_ids(
     return ids
 
 
-def _edge_label(states: dict[str, _StateDefinition], src: str, dst: str) -> str | None:
+def _edge_label(
+    states: dict[StateName, _StateDefinition], src: StateName, dst: StateName
+) -> str | None:
     """Label for a real edge: named wins, then the Stay self-edge."""
     if dst in states[src].transitions:
         return transition_label(states[src], dst)
@@ -120,10 +122,10 @@ def _dot_label(label: str) -> str:
 
 def to_mermaid(
     name: str,
-    states: dict[str, _StateDefinition],
-    observed: dict[tuple[str, str], ObservedEntry],
+    states: dict[StateName, _StateDefinition],
+    observed: dict[tuple[StateName, StateName], ObservedEntry],
     store: _Store,
-    expected: set[tuple[str, str]] | None = None,
+    expected: set[tuple[StateName, StateName]] | None = None,
 ) -> str:
     """Render the machine as a Mermaid ``stateDiagram-v2``.
 
@@ -172,10 +174,10 @@ def to_mermaid(
 
 def to_dot(
     name: str,
-    states: dict[str, _StateDefinition],
-    observed: dict[tuple[str, str], ObservedEntry],
+    states: dict[StateName, _StateDefinition],
+    observed: dict[tuple[StateName, StateName], ObservedEntry],
     store: _Store,
-    expected: set[tuple[str, str]] | None = None,
+    expected: set[tuple[StateName, StateName]] | None = None,
 ) -> str:
     """Render the machine as a Graphviz DOT digraph.
 
@@ -231,10 +233,10 @@ def to_dot(
 
 def to_svg(
     name: str,
-    states: dict[str, _StateDefinition],
-    observed: dict[tuple[str, str], ObservedEntry],
+    states: dict[StateName, _StateDefinition],
+    observed: dict[tuple[StateName, StateName], ObservedEntry],
     store: _Store,
-    expected: set[tuple[str, str]] | None = None,
+    expected: set[tuple[StateName, StateName]] | None = None,
 ) -> str:
     """Render the machine as a standalone SVG, no dependencies.
 
@@ -372,8 +374,9 @@ def to_svg(
 
 
 def _layers(
-    states: dict[str, _StateDefinition], edges: set[tuple[str, str]]
-) -> list[list[str]]:
+    states: dict[StateName, _StateDefinition],
+    edges: set[tuple[StateName, StateName]],
+) -> list[list[StateName]]:
     """Group states into breadth-first layers for the SVG layout."""
     incoming = {t for _, t in edges}
     roots = [n for n in states if n not in incoming] or [next(iter(states))]
@@ -387,7 +390,7 @@ def _layers(
                 queue.append(dst)
     for name in states:
         depth.setdefault(name, max(depth.values(), default=0) + 1)
-    layers: list[list[str]] = []
+    layers: list[list[StateName]] = []
     for name, d in depth.items():
         while len(layers) <= d:
             layers.append([])

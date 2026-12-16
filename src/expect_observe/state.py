@@ -4,13 +4,13 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from expect_observe.types import Detection, Done, Outcome
+from expect_observe.types import Detection, Done, Outcome, StateName
 
 WILDCARD = "*"
 """Transition key permitting every valid destination state."""
 
 
-def transition_allows(state: "_StateDefinition", target: str) -> bool:
+def transition_allows(state: "_StateDefinition", target: StateName) -> bool:
     """Report whether ``state`` declares permission to reach ``target``.
 
     A named transition permits that destination. The ``"*"``
@@ -22,7 +22,9 @@ def transition_allows(state: "_StateDefinition", target: str) -> bool:
 
 
 def crosses_priority(
-    states: Mapping[str, "_StateDefinition"], source: str, target: str
+    states: Mapping[StateName, "_StateDefinition"],
+    source: StateName,
+    target: StateName,
 ) -> bool:
     """Report whether a transition crosses priority.
 
@@ -40,7 +42,7 @@ def crosses_priority(
     )
 
 
-def transition_label(state: "_StateDefinition", target: str) -> str | None:
+def transition_label(state: "_StateDefinition", target: StateName) -> str | None:
     """Return the diagram label declared for one real destination.
 
     A named transition wins over the wildcard, including when its
@@ -119,10 +121,10 @@ class _StateDefinition:
     the instance either way.
     """
 
-    name: str = ""
+    name: StateName = ""
     label: str = ""
     checks: tuple[str, ...] = ()
-    transitions: Mapping[str, str] = {}
+    transitions: Mapping[StateName, str] = {}
     timeout: float | None = 120.0
     final: bool = False
     handoff: bool = False
