@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0]
+
 - `on_cycle` on `run()` and `resume()`: every turn of the loop
   reports one frozen `Cycle` with the observed state, candidates,
   evidence, expectation, outcome, detector times and error type
