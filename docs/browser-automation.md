@@ -216,12 +216,21 @@ print(machine.run(page, ctx={}, poll=0).state)
 
 Closing the modal returns `None`: the action was self-contained,
 nothing is expected, and the next cycle observes whatever reality
-is underneath with no bias. Priority above zero also dispenses
-with declared edges into and out of the overlay in strict mode,
-because it can interrupt any screen and return to any of them, and
-diagrams draw it as a dashed side node instead of an edge to every
-state. Keep priority for genuine overlays. Ordinary screens stay
-at zero and keep competing on evidence alone.
+is underneath with no bias.
+
+Only the ordering matters. No value is special, negative values
+are allowed, and shifting every priority by the same amount
+changes nothing: `priority = 1` over the default `0` is the same
+overlay as `10` over `0`, and a background state that should lose
+to every default state matching beside it takes a negative value.
+In strict mode, crossing priority levels needs no declared edge,
+because an overlay can interrupt any screen below it and return to
+any of them, while moving between states of equal priority keeps
+the declared-edge contract. Diagrams draw states above the lowest
+level present as dashed side nodes instead of an edge to every
+state. Keep distinct levels for genuine layers: giving an ordinary
+screen its own level also dispenses with its edges to other
+levels.
 
 ## Click the element, not the coordinates
 

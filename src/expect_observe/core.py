@@ -12,7 +12,7 @@ from expect_observe.runtime import Runtime
 from expect_observe.state import (
     WILDCARD,
     _StateDefinition,
-    priority_exempt,
+    crosses_priority_level,
     transition_allows,
 )
 from expect_observe.store import _Store
@@ -200,10 +200,9 @@ class _Core:
         """Decide the observed state from candidates and history.
 
         Exactly one candidate confirms itself. With several,
-        priority breaks the tie first: an overlay state above zero
-        wins over the screen underneath before history and
-        expectation are consulted, and only candidates sharing the
-        highest priority stay in the tie. History then keeps
+        priority breaks the tie first: only candidates sharing the
+        highest priority stay in the tie, whatever the values are,
+        before history and expectation are consulted. History then keeps
         candidates reachable from ``last`` by a declared or
         observed transition, or equal to ``last``; a single
         expected destination among them wins, and a single survivor
@@ -216,10 +215,9 @@ class _Core:
         if len(cands) == 1:
             return cands[0]
         top = max(self.states[c].priority for c in cands)
-        if top > 0:
-            cands = [c for c in cands if self.states[c].priority == top]
-            if len(cands) == 1:
-                return cands[0]
+        cands = [c for c in cands if self.states[c].priority == top]
+        if len(cands) == 1:
+            return cands[0]
         reachable: set[str] = set()
         if last in self.states:
             transitions = self.states[last].transitions
@@ -282,9 +280,10 @@ class _Core:
         expected set and the origin state's declared transitions is
         ``undeclared``. A wildcard transition declares generic
         permission, so any valid destination it covers is accepted.
-        Priority above zero on either side dispenses with the
-        declared edge: an overlay can interrupt any screen and
-        return to any of them. Staying put and declared branches
+        Crossing priority levels dispenses with the declared
+        edge: an overlay can interrupt any screen below it and
+        return to any of them, while moving within one level
+        keeps the contract. Staying put and declared branches
         are accepted even when the expectation is not confirmed.
         After ``None`` there is no expectation, so any destination
         is accepted. Lenient mode records dynamic transitions and
@@ -299,7 +298,7 @@ class _Core:
             return
         if transition_allows(self.states[origin], current):
             return
-        if priority_exempt(self.states, origin, current):
+        if crosses_priority_level(self.states, origin, current):
             return
         raise Anomaly(
             "undeclared",
@@ -482,7 +481,7 @@ class _Core:
                     if (
                         target != current
                         and not transition_allows(state, target)
-                        and not priority_exempt(self.states, current, target)
+                        and not crosses_priority_level(self.states, current, target)
                     ):
                         raise Anomaly(
                             "undeclared",

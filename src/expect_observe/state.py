@@ -21,19 +21,23 @@ def transition_allows(state: "_StateDefinition", target: str) -> bool:
     return target in state.transitions or WILDCARD in state.transitions
 
 
-def priority_exempt(
+def crosses_priority_level(
     states: Mapping[str, "_StateDefinition"], source: str, target: str
 ) -> bool:
-    """Report whether priority dispenses with a declared edge.
+    """Report whether a transition crosses priority levels.
 
-    A state with ``priority`` above zero overlays the others: it
-    can interrupt any screen and return to any of them, so strict
-    mode needs no declared edge into it or out of it, and an
-    observed transition touching it is never dynamic. Unknown
-    names are never exempt.
+    Priority is only an ordering, so the levels are relative: a
+    modal above the screens it interrupts crosses a level going
+    in and coming back, whatever the numbers are. Strict mode
+    needs no declared edge for a crossing, and an observed
+    crossing is never dynamic. Moving between states of equal
+    priority stays on one level and keeps the declared-edge
+    contract. Unknown names never cross.
     """
-    return any(
-        name in states and states[name].priority > 0 for name in (source, target)
+    return (
+        source in states
+        and target in states
+        and states[source].priority != states[target].priority
     )
 
 
@@ -92,19 +96,25 @@ class _StateDefinition:
             machine setting, which defaults to on. ``False`` turns
             it off for this state only, ``True`` turns it back on
             when the machine turned it off.
-        priority: Overlay precedence, a non-negative integer,
-            default zero. When several states match at once, the
-            highest priority wins the tie before history and
-            expectation, which is how a modal over a page is
-            modeled: the page underneath still matches, and the
-            modal on top is the observed state. A priority above
-            zero also dispenses with declared edges in strict
-            mode, into and out of the state, because an overlay
-            can interrupt any screen and return to any of them;
-            diagrams draw it as a dashed side node instead of an
-            edge to every state. Closing the overlay and returning
-            ``None`` lets the next cycle observe the reality
-            underneath with no bias.
+        priority: Precedence when several states match at once,
+            an integer, default zero. Only the ordering matters:
+            no value is special, negative values are allowed, and
+            shifting every priority by the same amount changes
+            nothing. The highest priority wins the tie before
+            history and expectation, which is how a modal over a
+            page is modeled: the page underneath still matches,
+            and the modal on top is the observed state. A
+            negative priority models the opposite, a background
+            state that loses to every default state matching
+            beside it. In strict mode a transition crossing
+            priority levels needs no declared edge, because an
+            overlay can interrupt any screen below it and return
+            to any of them, while moving within one level keeps
+            the declared-edge contract. Diagrams draw states
+            above the lowest level as dashed side nodes instead
+            of an edge to every state. Closing the overlay and
+            returning ``None`` lets the next cycle observe the
+            reality underneath with no bias.
 
     The attributes are class-level definition. A parametrized state
     whose name or transitions vary per use may assign them on the

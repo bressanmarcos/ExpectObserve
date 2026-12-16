@@ -6,10 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- `priority` on a state: an overlay such as a modal wins the tie
+- `priority` on a state: only the ordering matters, negatives
+  allowed and no value special. The highest priority wins the tie
   over the screen underneath before history and expectation,
-  dispenses with declared edges into and out of it in strict mode,
-  and draws as a dashed side node in diagrams.
+  crossing priority levels dispenses with declared edges in
+  strict mode while moving within a level does not, and states
+  above the lowest level draw as dashed side nodes in diagrams.
 
 ## [0.1.0]
 

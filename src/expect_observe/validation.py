@@ -72,11 +72,10 @@ def validate_states(
                 "True, False, or None to inherit the machine setting"
             )
         priority = state.priority
-        if isinstance(priority, bool) or not isinstance(priority, int) or priority < 0:
+        if isinstance(priority, bool) or not isinstance(priority, int):
             raise ValueError(
-                f"state {state.name!r}: priority must be a "
-                "non-negative integer, zero for an ordinary state "
-                "and above zero for an overlay"
+                f"state {state.name!r}: priority must be an integer; "
+                "only the ordering matters, negative values included"
             )
         if isinstance(state.checks, str):
             raise ValueError(

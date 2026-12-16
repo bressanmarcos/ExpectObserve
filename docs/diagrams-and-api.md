@@ -7,9 +7,10 @@ and unknown episodes from the store draw dashed. A `"*"` wildcard
 transition, generic permission to reach any valid state, draws once
 as a dashed edge to an "any state" node, never as an edge to every
 state it permits; a named transition beside it keeps its own edge
-and label. A state with `priority` above zero, an overlay such as
-a modal, draws as a dashed side node with its priority named,
-never with an edge to every state it can interrupt.
+and label. Priority is only an ordering: states above the lowest
+level present, overlays such as a modal, draw as dashed side
+nodes with every priority named, never with an edge to every
+state they can interrupt.
 
 ```python
 from expect_observe import Machine, State
@@ -59,7 +60,7 @@ each `transitions` value labels its edge.
 | `handoff` | `False` | `Done()` here pauses instead of ending. |
 | `need` | `""`, required if `handoff` | What the caller must supply. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
-| `priority` | `0` | Overlay precedence. Highest wins the tie before history and expectation; above zero dispenses with declared edges into and out of the state in strict mode and draws as a dashed side node. |
+| `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing levels dispenses with declared edges in strict mode, moving within a level does not. |
 
 ## Machine
 
