@@ -22,6 +22,14 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# The dashboard is a separate distribution. Its code and project
+# metadata live under src/, beside the core package, so the base
+# install carries no page files or vendored graph library. The
+# extra is a real dependency on it, pinned to the same minor
+# because versions move together.
+dashboard = ["expect-observe-dashboard>=0.5,<0.6"]
+
 [project.urls]
 Homepage = "https://github.com/bressanmarcos/ExpectObserve"
 Repository = "https://github.com/bressanmarcos/ExpectObserve"
@@ -29,11 +37,18 @@ Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
 
 [dependency-groups]
 dev = [
+    "expect-observe-dashboard",
     "playwright>=1.66.0",
     "pytest>=8",
     "ruff>=0.6",
     "ty>=0.0.1a1",
 ]
+
+[tool.uv.workspace]
+members = ["src"]
+
+[tool.uv.sources]
+expect-observe-dashboard = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
@@ -41,6 +56,13 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/expect_observe"]
+
+[tool.hatch.build.targets.sdist]
+# The source distribution carries only what building the wheel
+# needs: no tests, docs, examples, dashboard files, or repository
+# tooling. Listing src/expect_observe, not src, keeps the sibling
+# dashboard package out of the core sdist.
+only-include = ["src/expect_observe", "pyproject.toml", "README.md", "LICENSE"]
 
 [tool.ruff]
 target-version = "py311"

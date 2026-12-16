@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ExpectObserve dashboard</title>
+  <link rel="stylesheet" href="/assets/index.css">
+</head>
+<body>
+  <header>
+    <h1>ExpectObserve</h1>
+    <p id="status">Waiting for executions.</p>
+  </header>
+  <main>
+    <aside>
+      <h2>Executions</h2>
+      <div id="runs"></div>
+    </aside>
+    <section>
+      <h2 id="run-title">No execution selected</h2>
+      <div id="graph-frame">
+        <div id="graph" role="img" aria-label="State graph"></div>
+        <div id="graph-resize" role="separator" aria-orientation="horizontal" aria-label="Resize graph" tabindex="0"></div>
+      </div>
+      <p id="graph-empty">No graph reported yet.</p>
+      <div class="legend" aria-label="Legend">
+        <ul>
+          <li><span class="swatch"></span>State</li>
+          <li><span class="swatch current"></span>Current</li>
+          <li><span class="swatch previous"></span>Previous</li>
+          <li><span class="swatch final"></span>Final</li>
+          <li><span class="swatch handoff"></span>Handoff</li>
+          <li><span class="swatch ambiguous"></span>Ambiguous</li>
+        </ul>
+        <ul>
+          <li><span class="stroke declared"></span>Declared</li>
+          <li><span class="stroke last"></span>Last transition</li>
+          <li><span class="stroke dynamic"></span>Dynamic</li>
+          <li><span class="stroke dynamic last"></span>Last dynamic</li>
+        </ul>
+        <ul>
+          <li><span class="kind confirmed">Confirmed</span></li>
+          <li><span class="kind unknown">Unknown</span></li>
+        </ul>
+      </div>
+      <div id="cycle"></div>
+    </section>
+  </main>
+  <footer>
+    Cytoscape.js 3.35.1, vendored.
+    <a href="/assets/cytoscape.LICENSE.txt">MIT license</a>
+  </footer>
+  <script src="/assets/cytoscape.min.js"></script>
+  <script src="/assets/index.js"></script>
+</body>
+</html>

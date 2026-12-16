@@ -197,7 +197,10 @@ Read in order. Each page teaches one thing, example first:
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
    that rest, and the async twin.
-7. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
+7. [Watch a machine run](docs/dashboard.md): a local page listing
+   executions, the graph with the observed state lit, a state
+   timeline, and the selected state with its evidence.
+8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 
 ## Examples
@@ -216,6 +219,8 @@ Complete runnable programs:
 - [robot_supervisor.py](examples/robot_supervisor.py): a vacuum robot
   supervisory layer.
 - [async_login.py](examples/async_login.py): the login flow, async.
+- [desk_limits.py](examples/desk_limits.py): overlapping states,
+  unknown gaps, and an ambiguous stop.
 
 ## Development
 
@@ -229,4 +234,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The dashboard vendors
+[Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
+under its MIT license, included beside the vendored file in
+`src/expect_observe_dashboard/assets/`.

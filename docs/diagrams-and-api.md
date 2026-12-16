@@ -71,6 +71,7 @@ each `transitions` value labels its edge.
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
+| `machine.snapshot()` | Declared shape as frozen serializable data: `MachineSnapshot` with states, declared transitions and labels, mode, perpetual flag, and near-miss sensitivity. No state instance travels with it. |
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
 | `AsyncMachine(...)`, `await machine.run(...)`, `await machine.resume(...)` | The async twin, built from `AsyncState` instances. |
 
@@ -115,6 +116,12 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `MachineSnapshot`, `StateSnapshot`, `TransitionSnapshot`: the
+  declared shape as frozen serializable data from
+  `machine.snapshot()`, for tests, diagrams, auditors, and
+  watchers that consume the definition without knowing the
+  machine. `json.dumps(asdict(snapshot))` serializes it as it
+  stands; observed and dynamic transitions are not in it.
 - `StateName`: a state's name, a plain alias for `str`.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
   see [Evidence and context](evidence-and-context.md).

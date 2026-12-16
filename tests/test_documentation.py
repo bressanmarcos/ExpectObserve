@@ -23,6 +23,7 @@ EXPECTED_OUTPUT = {
     "robot_supervisor.py": "charging",
     "state_dependencies.py": "hot",
     "async_login.py": "inbox",
+    "desk_limits.py": "shipped",
 }
 
 

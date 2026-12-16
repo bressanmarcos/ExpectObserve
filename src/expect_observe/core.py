@@ -23,6 +23,7 @@ from expect_observe.types import (
     Evidence,
     Expect,
     Finished,
+    MachineSnapshot,
     Mode,
     NearMiss,
     ObservedEntry,
@@ -31,7 +32,9 @@ from expect_observe.types import (
     Paused,
     RunResult,
     StateName,
+    StateSnapshot,
     Stay,
+    TransitionSnapshot,
     UnknownState,
 )
 from expect_observe.validation import (
@@ -189,6 +192,37 @@ class _Core:
             self._state_kind,
             self.perpetual,
             self.name,
+        )
+
+    def snapshot(self) -> MachineSnapshot:
+        """Declared shape as frozen serializable data, no instances.
+
+        Validated first, as construction was, so a definition
+        mutated into incoherence raises instead of exporting a
+        portrait no run could follow.
+        """
+        self.validate()
+        return MachineSnapshot(
+            machine=self.name,
+            mode=self.mode,
+            perpetual=self.perpetual,
+            near_miss_max_missing=self.near_miss_max_missing,
+            states=tuple(
+                StateSnapshot(
+                    name=state.name,
+                    label=state.label,
+                    checks=tuple(state.checks),
+                    priority=state.priority,
+                    final=bool(state.final),
+                    handoff=bool(state.handoff),
+                )
+                for state in self.states.values()
+            ),
+            transitions=tuple(
+                TransitionSnapshot(source=state.name, target=target, label=label)
+                for state in self.states.values()
+                for target, label in state.transitions.items()
+            ),
         )
 
     def begin_run(self, poll: float, max_cycles: int | None) -> _RunState:

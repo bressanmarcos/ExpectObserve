@@ -39,3 +39,38 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ty check
       - run: uv run pytest
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv build --all-packages --out-dir dist
+      - name: Core wheel carries no dashboard
+        run: |
+          python - <<'PY'
+          import glob
+          import pathlib
+          import zipfile
+
+          core = glob.glob("dist/expect_observe-*.whl")
+          assert len(core) == 1, core
+          names = zipfile.ZipFile(core[0]).namelist()
+          leaked = [n for n in names
+                    if "dashboard" in n or "cytoscape" in n]
+          assert not leaked, leaked
+          size = pathlib.Path(core[0]).stat().st_size
+          assert size < 100_000, size
+          dashboard = glob.glob("dist/expect_observe_dashboard-*.whl")
+          assert len(dashboard) == 1, dashboard
+          names = zipfile.ZipFile(dashboard[0]).namelist()
+          for asset in ("index.html", "index.css", "index.js",
+                        "cytoscape.min.js", "cytoscape.LICENSE.txt"):
+              assert any(n.endswith("assets/" + asset) for n in names), asset
+          assert not any(n.startswith("expect_observe/")
+                         for n in names), names
+          print("core wheel", size, "bytes, dashboard separate")
+          PY

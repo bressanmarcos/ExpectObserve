@@ -6,6 +6,42 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `machine.snapshot()`: the declared shape as a frozen,
+  serializable `MachineSnapshot` of `StateSnapshot` and
+  `TransitionSnapshot` values, states with name, label, checks,
+  priority, final, and handoff, declared transitions with labels
+  and wildcard permission as a `"*"` target, plus mode, perpetual
+  flag, and near-miss sensitivity. No state instance travels with
+  it, so consumers of the definition never know the machine.
+- Dashboard in its own distribution, `expect-observe-dashboard`
+  with its code in `src/expect_observe_dashboard/` beside the
+  core package, so the core wheel carries no page files or
+  vendored graph library. The
+  `dashboard` extra is a real dependency on it, versions move
+  together, and one release tag publishes both. Its Python code
+  is standard library only like the core.
+  `python -m expect_observe_dashboard` serves a
+  local page listing executions, drawing the declared graph with
+  the current state, the previous state, and the last transition
+  lit, deriving dynamic edges from the observed flow, and
+  showing the current state with its evidence grouped by state.
+  `DashboardReporter` and `AsyncDashboardReporter` receive a
+  `MachineSnapshot` from `machine.snapshot()`. The server address
+  is the `url` argument. An omitted snapshot draws the observed
+  graph only. The machine itself is never accepted.
+  Pass the reporter as `on_observe` and `on_cycle`: the
+  observation is enqueued as soon as the state is decided,
+  before `act()` runs, and the finished cycle replaces that
+  same turn with outcome, detector times, and errors. A separate
+  thread or task posts batches, a full queue drops the oldest
+  record and counts it, and a slow or missing dashboard never
+  takes time from the watched machine or raises into its run.
+  Executions live in bounded server memory. The page ships as
+  files with their own extensions, `assets/index.html`,
+  `assets/index.css`, and `assets/index.js`, in the dashboard
+  wheel and sdist. The graph uses Cytoscape.js 3.35.1, vendored
+  with its MIT license for offline use and no CDN.
+
 ## [0.5.0]
 
 - `on_observe` on `run()` and `resume()`: every observation
