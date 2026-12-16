@@ -40,7 +40,8 @@ function renderRuns(runs) {
     head.append(dot, el("strong", run.machine));
     const state = run.last_observed || "unknown";
     const meta = el("div",
-      (run.active ? "active" : "ended") + " - " + state + " - " +
+      (run.active ? "active" : "ended") + " - " + state +
+      (run.provisional ? " (observed)" : "") + " - " +
       run.cycle_count + " cycles", "meta");
     button.append(head, meta);
     button.addEventListener("click", () => { selected = run.run_id; refresh(); });
@@ -110,6 +111,20 @@ function graphStyle() {
       },
     },
     {
+      // Observed and acting: the same green as the confirmed
+      // current state, dashed until its cycle lands.
+      selector: "node.observed",
+      style: {
+        "background-color": dark ? "#123524" : "#dafbe1",
+        "border-color": "#2da44e",
+        "border-style": "dashed",
+        "border-width": 4,
+        "overlay-color": "#2da44e",
+        "overlay-opacity": 0.14,
+        "overlay-padding": "8px",
+      },
+    },
+    {
       selector: "edge",
       style: {
         "width": 2,
@@ -161,7 +176,11 @@ function graphElements(detail, latest) {
   const snapshot = detail.snapshot || { states: [], transitions: [] };
   const states = snapshot.states || [];
   const names = new Set(states.map((state) => state.name));
-  const observed = latest ? latest.cycle.observed : null;
+  const provisional = detail.provisional
+    ? detail.provisional.observation : null;
+  const observed = provisional
+    ? provisional.observed
+    : (latest ? latest.cycle.observed : null);
   const lastTransition = detail.last_transition || null;
   const previous = lastTransition ? lastTransition.source : null;
   const elements = [];
@@ -180,13 +199,16 @@ function graphElements(detail, latest) {
   for (const state of states) {
     const priority = state.priority ?? 0;
     const bits = [state.name, "priority " + priority];
+    if (provisional && state.name === observed) bits.push("observed");
     if (state.final) bits.push("final");
     if (state.handoff) bits.push("handoff");
     const classes = [];
     if (state.name === previous && state.name !== observed) {
       classes.push("previous");
     }
-    if (state.name === observed) classes.push("active");
+    if (state.name === observed) {
+      classes.push(provisional ? "observed" : "active");
+    }
     if (state.final) classes.push("final");
     if (state.handoff) classes.push("handoff");
     if (priority !== 0) classes.push("priority-nonzero");
@@ -434,7 +456,7 @@ function table(rows) {
 // Evidence grouped by state: the state is the group heading,
 // not a prefix repeated on every check, and the detector time
 // and error sit with the checks they belong to.
-function renderEvidence(detail, cycle) {
+function renderEvidence(detail, cycle, provisional) {
   const evidence = cycle.evidence || {};
   const detectMs = cycle.detect_ms || {};
   const errors = cycle.detector_errors || {};
@@ -459,7 +481,10 @@ function renderEvidence(detail, cycle) {
   const groups = el("div", undefined, "evidence-groups");
   for (const name of names) {
     const group = el("section", undefined, "evidence-group");
-    if (name === cycle.observed) group.classList.add("observed");
+    if (name === cycle.observed) {
+      group.classList.add("observed");
+      if (provisional) group.classList.add("provisional");
+    }
     const head = el("div", undefined, "evidence-head");
     const title = el("h4", labels.get(name) || name);
     head.append(title);
@@ -495,6 +520,10 @@ function renderCycle(detail) {
   cycleEl.replaceChildren();
   const cycles = detail.cycles || [];
   const latest = cycles[cycles.length - 1];
+  if (detail.provisional) {
+    renderProvisional(detail, detail.provisional.observation);
+    return;
+  }
   if (!latest) {
     cycleEl.append(el("p", "No cycles reported yet."));
     return;
@@ -515,7 +544,7 @@ function renderCycle(detail) {
     }
     cycleEl.append(box);
   }
-  cycleEl.append(table([
+  const rows = [
     ["observed", cycle.observed || "unknown"],
     ["candidates", (cycle.candidates || []).join(", ") || "none"],
     ["expected", (cycle.expected || []).join(", ") || "none"],
@@ -523,8 +552,38 @@ function renderCycle(detail) {
     ["cycle", String(cycle.cycle) + " (seq " + latest.seq + ")"],
     ["act ms", cycle.act_ms === null ? "-" : cycle.act_ms.toFixed(2)],
     ["dropped", String(detail.dropped || 0)],
-  ]));
+  ];
+  if (detail.dropped_observations) {
+    rows.push(["dropped observations",
+               String(detail.dropped_observations)]);
+  }
+  cycleEl.append(table(rows));
   const evidence = renderEvidence(detail, cycle);
+  if (evidence) {
+    cycleEl.append(el("h3", "Evidence by state"), evidence);
+  }
+}
+
+// The observed state while its action runs: same evidence groups
+// as a cycle, marked observed until the cycle reconciles it.
+function renderProvisional(detail, observation) {
+  const head = el("div", undefined, "cycle-head");
+  head.append(el("h3", "Current state"),
+              el("span", "observed", "badge observed-badge"));
+  cycleEl.append(head);
+  const rows = [
+    ["observed", observation.observed],
+    ["candidates", (observation.candidates || []).join(", ") || "none"],
+    ["expected", (observation.expected || []).join(", ") || "none"],
+    ["cycle", String(observation.cycle)],
+    ["dropped", String(detail.dropped || 0)],
+  ];
+  if (detail.dropped_observations) {
+    rows.push(["dropped observations",
+               String(detail.dropped_observations)]);
+  }
+  cycleEl.append(table(rows));
+  const evidence = renderEvidence(detail, observation, true);
   if (evidence) {
     cycleEl.append(el("h3", "Evidence by state"), evidence);
   }

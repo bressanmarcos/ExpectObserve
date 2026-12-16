@@ -50,3 +50,8 @@ th, td { border: 1px solid #8888; padding: .25rem .5rem; text-align: left; }
 .detector-error { color: #d1242f; margin: .5rem 0 0; }
 .unknown { border: 1px dashed #d1242f; border-radius: .5rem;
            padding: .6rem; }
+.cycle-head { display: flex; align-items: baseline; gap: .5rem; }
+.cycle-head h3 { margin: 0; }
+.observed-badge { border-color: #2da44e; border-style: dashed;
+  color: #2da44e; }
+.evidence-group.provisional { border-style: dashed; }

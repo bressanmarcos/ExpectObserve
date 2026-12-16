@@ -1,11 +1,13 @@
 # ExpectObserve dashboard
 
 Watch [ExpectObserve](https://github.com/bressanmarcos/ExpectObserve)
-machines run, from a local web page: executions reporting cycles,
-the declared graph laid out left to right with the current
-state, the previous state, and the last transition lit, dynamic
-edges derived from the observed flow, and the current cycle with
-its evidence grouped by state.
+machines run, from a local web page: executions reporting
+observations and cycles, the declared graph laid out left to
+right with the current state, the previous state, and the last
+transition lit, dynamic edges derived from the observed flow,
+and the current cycle with its evidence grouped by state. An
+observation lights the current state, marked observed, before
+its action finishes; its cycle reconciles it.
 
 This distribution is separate from the core on purpose. The core
 stays small and dependency-free; the dashboard carries the page
@@ -34,14 +36,14 @@ python -m expect_observe_dashboard
 ```
 
 The server listens on `http://127.0.0.1:8765`. Report a machine
-with an `on_cycle` callback that only enqueues each cycle, so a
-slow or missing dashboard never takes time from the machine:
+with callbacks that only enqueue, so a slow or missing dashboard
+never takes time from the machine:
 
 ```python
 from expect_observe_dashboard import DashboardReporter
 
 reporter = DashboardReporter(machine.snapshot())
-machine.run(world, ctx, on_cycle=reporter)
+machine.run(world, ctx, on_cycle=reporter, on_observe=reporter.on_observe)
 reporter.close()
 ```
 

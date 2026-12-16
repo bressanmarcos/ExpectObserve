@@ -1,15 +1,23 @@
 """Dashboard server: Python standard library only, memory only.
 
-Executions arrive as batches of cycle envelopes from a reporter,
-with the declared shape as a ``MachineSnapshot`` portrait in the
-first batch when the reporter was given one. The server keeps a
-bounded number of executions and cycles, derives dynamic edges
-from the observed flow, and serves one page that lists
-executions, draws the declared graph, or only the observed one
-when no snapshot was reported, with the latest observed state,
-the previous state, and the last transition lit, and shows the
-current cycle. It listens on
-localhost by default: state and check names come from the watched
+Executions arrive as batches of observation and cycle envelopes
+from a reporter, with the declared shape as a ``MachineSnapshot``
+portrait in the first batch when the reporter was given one.
+Every envelope carries the reporter's monotonic event sequence,
+``eseq``, and the server applies a batch in that order however
+the reporter batched it. An observation becomes the provisional
+current state, lit before the action finishes; the cycle that
+follows it in event order reconciles and clears it. Provisional
+state touches neither the cycle history nor the derived edges
+and last transition, which come from consecutive cycles alone.
+
+The server keeps a bounded number of executions and cycles,
+derives dynamic edges from the observed flow, and serves one
+page that lists executions, draws the declared graph, or only
+the observed one when no snapshot was reported, with the latest
+observed state, the previous state, and the last transition
+lit, and shows the current cycle. It listens on localhost by
+default: state and check names come from the watched
 application and say more than an open network should hear.
 """
 
@@ -61,7 +69,10 @@ class _Run:
     updated_at: float = field(default_factory=time.time)
     closed: bool = False
     dropped: int = 0
+    dropped_observations: int = 0
     last_seq: int = 0
+    last_eseq: int = 0
+    provisional: dict[str, Any] | None = None
     dynamic: dict[tuple[str, str], int] = field(default_factory=dict)
     expected_edges: set[tuple[str, str]] = field(default_factory=set)
     last_transition: dict[str, Any] | None = None
@@ -109,6 +120,9 @@ class DashboardStore:
         cycles = payload.get("cycles", [])
         if not isinstance(cycles, list):
             raise ValueError("cycles must be a list")
+        observations = payload.get("observations", [])
+        if not isinstance(observations, list):
+            raise ValueError("observations must be a list")
         snapshot = payload.get("snapshot")
         if snapshot is not None and not isinstance(snapshot, dict):
             raise ValueError("snapshot must be an object or null")
@@ -128,12 +142,21 @@ class DashboardStore:
             dropped = payload.get("dropped", 0)
             if isinstance(dropped, int) and not isinstance(dropped, bool):
                 run.dropped = max(run.dropped, dropped)
+            dropped_obs = payload.get("dropped_observations", 0)
+            if isinstance(dropped_obs, int) and not isinstance(dropped_obs, bool):
+                run.dropped_observations = max(run.dropped_observations, dropped_obs)
             accepted = 0
-            for envelope in cycles:
-                if self._accept(run, envelope):
-                    accepted += 1
+            for kind, envelope in self._in_event_order(cycles, observations):
+                if kind == "cycle":
+                    if self._accept(run, envelope):
+                        accepted += 1
+                else:
+                    self._accept_observation(run, envelope)
             if payload.get("closed") is True:
                 run.closed = True
+                # Nothing is acting once the execution ended: a
+                # provisional whose cycle was dropped ends here.
+                run.provisional = None
             run.updated_at = time.time()
             return accepted
 
@@ -146,7 +169,7 @@ class DashboardStore:
             return [self._summary(run) for run in runs]
 
     def detail(self, run_id: str) -> dict[str, Any] | None:
-        """Snapshot, cycles, last transition, and dynamic edges."""
+        """Snapshot, cycles, provisional, transition, dynamic edges."""
         with self._lock:
             run = self._runs.get(run_id)
             if run is None:
@@ -154,6 +177,7 @@ class DashboardStore:
             detail = self._summary(run)
             detail["snapshot"] = run.snapshot or self._observed_snapshot(run)
             detail["cycles"] = list(run.cycles)
+            detail["provisional"] = dict(run.provisional) if run.provisional else None
             detail["last_transition"] = (
                 dict(run.last_transition) if run.last_transition else None
             )
@@ -172,6 +196,7 @@ class DashboardStore:
     def _summary(self, run: _Run) -> dict[str, Any]:
         """One execution summary as the page lists it."""
         latest = run.cycles[-1]["cycle"] if run.cycles else {}
+        provisional = run.provisional["observation"] if run.provisional else None
         return {
             "run_id": run.run_id,
             "machine": run.machine,
@@ -181,9 +206,64 @@ class DashboardStore:
             "started_at": run.started_at,
             "updated_at": run.updated_at,
             "cycle_count": len(run.cycles),
-            "last_observed": latest.get("observed"),
+            "last_observed": (
+                provisional.get("observed") if provisional else latest.get("observed")
+            ),
+            "provisional": provisional is not None,
             "dropped": run.dropped,
+            "dropped_observations": run.dropped_observations,
         }
+
+    @staticmethod
+    def _in_event_order(
+        cycles: list[Any], observations: list[Any]
+    ) -> list[tuple[str, Any]]:
+        """Merge both lists by ``eseq``, production order restored.
+
+        An envelope without a usable ``eseq`` sorts by its cycle
+        ``seq``, then by arrival: reporters that predate
+        observations sent cycles alone, already in order.
+        """
+
+        def order(item: tuple[int, str, Any]) -> tuple[int, int]:
+            index, _kind, envelope = item
+            if isinstance(envelope, dict):
+                for key in ("eseq", "seq"):
+                    value = envelope.get(key)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        return (value, index)
+            return (0, index)
+
+        tagged = [(i, "cycle", e) for i, e in enumerate(cycles)]
+        tagged += [
+            (len(cycles) + i, "observation", e) for i, e in enumerate(observations)
+        ]
+        return [(kind, envelope) for _i, kind, envelope in sorted(tagged, key=order)]
+
+    def _accept_observation(self, run: _Run, envelope: Any) -> bool:
+        """Light one observation as the provisional current state.
+
+        Provisional means observed and acting: it sets no cycle,
+        count, edge, or last transition. The next cycle in event
+        order reconciles it. An ``eseq`` at or below the last
+        applied one is a replay and changes nothing, which is
+        also what keeps a late cycle from clearing a newer
+        observation: clearing is by ``eseq``, never cycle number,
+        so ``resume()`` numbering restarts cannot confuse it.
+        """
+        if not isinstance(envelope, dict):
+            return False
+        eseq = envelope.get("eseq")
+        observation = envelope.get("observation")
+        if not isinstance(eseq, int) or isinstance(eseq, bool):
+            return False
+        if not isinstance(observation, dict) or eseq <= run.last_eseq:
+            return False
+        if not isinstance(observation.get("observed"), str):
+            return False
+        run.provisional = envelope
+        run.last_eseq = eseq
+        return True
 
     def _accept(self, run: _Run, envelope: Any) -> bool:
         """Append one envelope, deriving edges from the flow."""
@@ -195,6 +275,9 @@ class DashboardStore:
             return False
         if not isinstance(cycle, dict) or seq <= run.last_seq:
             return False
+        eseq = envelope.get("eseq")
+        if not isinstance(eseq, int) or isinstance(eseq, bool):
+            eseq = seq
         previous = run.cycles[-1] if run.cycles else None
         run.cycles.append(envelope)
         if previous is not None and seq == run.last_seq + 1:
@@ -212,6 +295,14 @@ class DashboardStore:
                 }
             self._derive(run, previous["cycle"], cycle)
         run.last_seq = seq
+        run.last_eseq = max(run.last_eseq, eseq)
+        if run.provisional is not None and run.provisional["eseq"] < eseq:
+            # This cycle is the one the observation preceded, or a
+            # later one whose observation was dropped: either way
+            # the provisional state is reconciled by a real cycle.
+            # A provisional newer than this cycle is the next
+            # turn already acting, and stays.
+            run.provisional = None
         return True
 
     def _derive(
@@ -297,8 +388,12 @@ class DashboardStore:
                 if check not in state["checks"]:
                     state["checks"].append(check)
 
-        for envelope in run.cycles:
-            cycle = envelope.get("cycle") or {}
+        portraits = [envelope.get("cycle") or {} for envelope in run.cycles]
+        if run.provisional is not None:
+            # The acting state belongs in the observed graph even
+            # before its first cycle lands.
+            portraits.append(run.provisional.get("observation") or {})
+        for cycle in portraits:
             for name, evidence in (cycle.get("evidence") or {}).items():
                 note(name, evidence)
             for name in cycle.get("candidates") or ():

@@ -1,18 +1,25 @@
-"""Non-blocking cycle reporters for the dashboard.
+"""Non-blocking reporters for the dashboard.
 
-A reporter is an ``on_cycle`` callback that only enqueues. Network
-work happens on a separate thread for a synchronous machine, or in
-a separate task for an asynchronous machine, so a slow or missing
-dashboard never takes time from the machine being watched and never
-raises into its run.
+A reporter is an ``on_cycle`` callback, and its ``on_observe``
+method is the matching ``on_observe`` callback. Both only
+enqueue. Network work happens on a separate thread for a
+synchronous machine, or in a separate task for an asynchronous
+machine, so a slow or missing dashboard never takes time from
+the machine being watched and never raises into its run.
+
+Observations and cycles share one queue and one monotonic event
+sequence, so the server applies them in the order the machine
+produced them however they batch: an observation lights the
+current state before ``act()`` finishes, and its cycle, arriving
+later in event order, reconciles it.
 
 A reporter never receives the machine. It receives the declared
 shape as data, a ``MachineSnapshot`` from ``machine.snapshot()``,
 sent with the first batch so the page can draw states and edges
 never visited, or no snapshot at all, in which case the page
-draws only what cycles observe. The core knows nothing of this
-package, and this package knows no machine: cycles and a snapshot
-are the whole coupling.
+draws only what observation reaches. The core knows nothing of
+this package, and this package knows no machine: observations,
+cycles, and a snapshot are the whole coupling.
 """
 
 import asyncio
@@ -24,12 +31,33 @@ import urllib.request
 import uuid
 from collections import deque
 from dataclasses import asdict
-from typing import Any
+from typing import Any, NamedTuple
 
-from expect_observe import Cycle, MachineSnapshot
+from expect_observe import Cycle, MachineSnapshot, Observation
 
 Sender = Any
 """Callable posting one JSON payload to one URL with one timeout."""
+
+_CYCLE = "cycle"
+_OBSERVATION = "observation"
+"""Event kinds in the shared queue, named as the payload names them."""
+
+
+class _Event(NamedTuple):
+    """One queued observation or cycle, in production order.
+
+    ``eseq`` orders every event of the run, observations and
+    cycles alike, and never restarts, so ``resume()`` stretches
+    reconcile by it while cycle numbers restart. ``seq`` counts
+    cycles alone, which is what makes a dropped cycle visible as
+    a gap in the chain the server derives transitions from.
+    """
+
+    kind: str
+    eseq: int
+    seq: int | None
+    ts: float
+    value: Cycle | Observation
 
 
 def _post_json(url: str, payload: dict[str, Any], timeout: float) -> None:
@@ -79,10 +107,12 @@ class _ReporterBase:
             run_id: Identity of this job on the dashboard. Generated
                 when omitted. Reuse the reporter, and therefore the
                 identity, across ``resume()`` stretches of one job.
-            queue_size: Most cycles held waiting to be posted. When
-                the queue is full the oldest cycle is dropped and
-                counted in :attr:`dropped`.
-            batch_size: Most cycles posted in one request.
+            queue_size: Most events, observations and cycles
+                together, held waiting to be posted. When the
+                queue is full the oldest event is dropped and
+                counted in :attr:`dropped` for a cycle or
+                :attr:`dropped_observations` for an observation.
+            batch_size: Most events posted in one request.
             timeout: Seconds one post may take before it is dropped.
             _sender: Transport override used by tests.
 
@@ -126,11 +156,14 @@ class _ReporterBase:
         self._batch_size = batch_size
         self._timeout = timeout
         self._sender = _sender or _post_json
-        self._queue: deque[tuple[int, float, Cycle]] = deque()
+        self._queue: deque[_Event] = deque()
         self._lock = threading.Lock()
         self._seq = 0
+        self._eseq = 0
         self._dropped = 0
+        self._dropped_observations = 0
         self._sent = 0
+        self._sent_observations = 0
         self._closed = False
         self._ever_enqueued = False
         self._snapshot_sent = False
@@ -149,10 +182,28 @@ class _ReporterBase:
             return self._dropped
 
     @property
+    def dropped_observations(self) -> int:
+        """Observations lost to a full queue or a failed post.
+
+        Counted apart from :attr:`dropped`: a lost observation
+        only means the page lit the state at its cycle instead of
+        before the action, while a lost cycle breaks the chain
+        transitions are derived from.
+        """
+        with self._lock:
+            return self._dropped_observations
+
+    @property
     def sent(self) -> int:
         """Cycles the dashboard accepted."""
         with self._lock:
             return self._sent
+
+    @property
+    def sent_observations(self) -> int:
+        """Observations the dashboard accepted."""
+        with self._lock:
+            return self._sent_observations
 
     @property
     def _endpoint(self) -> str:
@@ -160,27 +211,45 @@ class _ReporterBase:
         quoted = urllib.parse.quote(self._run_id, safe="")
         return f"{self._url}/api/runs/{quoted}/cycles"
 
-    def _enqueue(self, cycle: Cycle) -> None:
+    def _enqueue_cycle(self, cycle: Cycle) -> None:
         """Queue one cycle. Never raises and never waits on network."""
+        self._enqueue(_CYCLE, cycle)
+
+    def _enqueue_observation(self, observation: Observation) -> None:
+        """Queue one observation, same terms as a cycle."""
+        self._enqueue(_OBSERVATION, observation)
+
+    def _enqueue(self, kind: str, value: Cycle | Observation) -> None:
+        """Queue one event under the next event sequence number."""
         try:
             with self._lock:
                 if self._machine_name is None:
-                    self._machine_name = cycle.machine
-                self._seq += 1
+                    self._machine_name = value.machine
+                self._eseq += 1
+                seq = None
+                if kind == _CYCLE:
+                    self._seq += 1
+                    seq = self._seq
                 if self._closed:
-                    self._dropped += 1
+                    self._count_drop(kind)
                     return
                 while len(self._queue) >= self._queue_size:
-                    self._queue.popleft()
-                    self._dropped += 1
-                self._queue.append((self._seq, time.time(), cycle))
+                    self._count_drop(self._queue.popleft().kind)
+                self._queue.append(_Event(kind, self._eseq, seq, time.time(), value))
                 self._ever_enqueued = True
         except Exception:
             # Observation must not end the observed run. The queue is
             # plain memory, so this is a belt over the braces.
             return
 
-    def _take_batch(self) -> tuple[list[tuple[int, float, Cycle]], bool]:
+    def _count_drop(self, kind: str) -> None:
+        """Count one lost event under its own kind. Lock held."""
+        if kind == _CYCLE:
+            self._dropped += 1
+        else:
+            self._dropped_observations += 1
+
+    def _take_batch(self) -> tuple[list[_Event], bool]:
         """Remove one batch and report whether it closes the run."""
         with self._lock:
             batch = []
@@ -191,13 +260,18 @@ class _ReporterBase:
                 self._in_flight = True
             return batch, closing
 
-    def _payload(
-        self, batch: list[tuple[int, float, Cycle]], closing: bool
-    ) -> dict[str, Any]:
-        """Build the JSON payload for one batch."""
+    def _payload(self, batch: list[_Event], closing: bool) -> dict[str, Any]:
+        """Build the JSON payload for one batch.
+
+        Cycles and observations travel in separate lists, each
+        entry carrying its ``eseq``: the server merges the lists
+        by ``eseq`` and applies events in production order,
+        whatever the batch boundaries were.
+        """
         with self._lock:
             snapshot = None if self._snapshot_sent else self._snapshot
             dropped = self._dropped
+            dropped_observations = self._dropped_observations
         return {
             "run_id": self._run_id,
             "machine": self._machine_name or "unknown",
@@ -205,17 +279,30 @@ class _ReporterBase:
             "cycles": [
                 {
                     "run_id": self._run_id,
-                    "seq": seq,
-                    "ts": ts,
-                    "cycle": asdict(cycle),
+                    "seq": event.seq,
+                    "eseq": event.eseq,
+                    "ts": event.ts,
+                    "cycle": asdict(event.value),
                 }
-                for seq, ts, cycle in batch
+                for event in batch
+                if event.kind == _CYCLE
+            ],
+            "observations": [
+                {
+                    "run_id": self._run_id,
+                    "eseq": event.eseq,
+                    "ts": event.ts,
+                    "observation": asdict(event.value),
+                }
+                for event in batch
+                if event.kind == _OBSERVATION
             ],
             "dropped": dropped,
+            "dropped_observations": dropped_observations,
             "closed": closing,
         }
 
-    def _post_batch(self, batch: list[tuple[int, float, Cycle]], closing: bool) -> None:
+    def _post_batch(self, batch: list[_Event], closing: bool) -> None:
         """Post one batch, swallowing and counting any failure."""
         if not batch and not closing:
             return
@@ -228,11 +315,15 @@ class _ReporterBase:
             self._sender(self._endpoint, self._payload(batch, closing), self._timeout)
         except Exception:
             with self._lock:
-                self._dropped += len(batch)
+                for event in batch:
+                    self._count_drop(event.kind)
         else:
             with self._lock:
                 self._snapshot_sent = True
-                self._sent += len(batch)
+                self._sent += sum(1 for e in batch if e.kind == _CYCLE)
+                self._sent_observations += sum(
+                    1 for e in batch if e.kind == _OBSERVATION
+                )
                 if closing:
                     self._close_sent = True
         finally:
@@ -248,11 +339,18 @@ class _ReporterBase:
 class DashboardReporter(_ReporterBase):
     """Report a synchronous machine without taking its cycle.
 
-    Pass the reporter itself as ``on_cycle``. The callback enqueues
-    and returns; a daemon thread posts batches. Call :meth:`close`
-    after the run to flush the last cycles and mark the execution
-    ended, with a short timeout so a dead dashboard cannot hold the
-    process.
+    Pass the reporter itself as ``on_cycle`` and its
+    :meth:`on_observe` method as ``on_observe``::
+
+        machine.run(world, ctx, on_cycle=reporter,
+                    on_observe=reporter.on_observe)
+
+    Each callback enqueues and returns; a daemon thread posts
+    batches. The observation lights the current state on the page
+    before ``act()`` finishes, and the cycle that follows
+    reconciles it. Call :meth:`close` after the run to flush the
+    last events and mark the execution ended, with a short
+    timeout so a dead dashboard cannot hold the process.
     """
 
     def __init__(
@@ -295,12 +393,22 @@ class DashboardReporter(_ReporterBase):
 
     def on_cycle(self, cycle: Cycle) -> None:
         """Enqueue one cycle and return immediately."""
-        self._enqueue(cycle)
+        self._enqueue_cycle(cycle)
+        with self._wake:
+            self._wake.notify()
+
+    def on_observe(self, observation: Observation) -> None:
+        """Enqueue one observation and return immediately.
+
+        This is the ``on_observe`` callback: the page shows the
+        observed state, marked as observed, while the action runs.
+        """
+        self._enqueue_observation(observation)
         with self._wake:
             self._wake.notify()
 
     def flush(self, timeout: float = 2.0) -> bool:
-        """Wait until queued cycles are posted or ``timeout`` passes.
+        """Wait until queued events are posted or ``timeout`` passes.
 
         Returns:
             Whether the queue drained in time.
@@ -354,11 +462,17 @@ class DashboardReporter(_ReporterBase):
 class AsyncDashboardReporter(_ReporterBase):
     """Report an asynchronous machine without taking its cycle.
 
-    Pass the reporter itself as ``on_cycle``. The async callback
-    enqueues and returns; a separate task posts batches, with the
-    network call itself in a thread so the event loop never waits
-    on the dashboard. Await :meth:`close` after the run to flush
-    the last cycles and mark the execution ended.
+    Pass the reporter itself as ``on_cycle`` and its
+    :meth:`on_observe` method as ``on_observe``::
+
+        await machine.run(world, ctx, on_cycle=reporter,
+                          on_observe=reporter.on_observe)
+
+    Each async callback enqueues and returns; a separate task
+    posts batches, with the network call itself in a thread so
+    the event loop never waits on the dashboard. Await
+    :meth:`close` after the run to flush the last events and mark
+    the execution ended.
     """
 
     _task: asyncio.Task[None] | None = None
@@ -370,13 +484,20 @@ class AsyncDashboardReporter(_ReporterBase):
 
     async def on_cycle(self, cycle: Cycle) -> None:
         """Enqueue one cycle and return without awaiting network."""
-        self._enqueue(cycle)
+        self._enqueue_cycle(cycle)
+        self._ensure_task()
+        if self._wake_event is not None:
+            self._wake_event.set()
+
+    async def on_observe(self, observation: Observation) -> None:
+        """Enqueue one observation, the ``on_observe`` callback."""
+        self._enqueue_observation(observation)
         self._ensure_task()
         if self._wake_event is not None:
             self._wake_event.set()
 
     async def flush(self, timeout: float = 2.0) -> bool:
-        """Wait until queued cycles are posted or ``timeout`` passes.
+        """Wait until queued events are posted or ``timeout`` passes.
 
         Returns:
             Whether the queue drained in time.
@@ -423,7 +544,7 @@ class AsyncDashboardReporter(_ReporterBase):
         """Post batches until closed, or idle long enough to rest.
 
         Resting matters: a reporter nobody closes must not leave a
-        pending task behind when the loop ends. A later cycle, for
+        pending task behind when the loop ends. A later event, for
         example after ``resume()``, starts a fresh task.
         """
         while True:

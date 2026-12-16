@@ -15,9 +15,11 @@ from expect_observe import (
     AsyncMachine,
     AsyncState,
     Cycle,
+    Done,
     Expect,
     Finished,
     Machine,
+    Observation,
     State,
 )
 from expect_observe_dashboard import (
@@ -500,3 +502,397 @@ def test_reporter_rejects_bad_configuration() -> None:
         DashboardReporter(cast("Any", make_machine()))
     with pytest.raises(ValueError, match="twice"):
         DashboardReporter("http://127.0.0.1:1", "http://127.0.0.1:2")
+
+
+def make_observation(observed: str = "form", cycle: int = 1) -> Observation:
+    return Observation(
+        machine="demo",
+        cycle=cycle,
+        observed=observed,
+        candidates=(observed,),
+        evidence={"form": {"form shown": True}, "sent": {"sent": False}},
+        expected=None,
+    )
+
+
+def wait_for_detail(server: DashboardServer, run_id: str, predicate: Any) -> Any:
+    deadline = time.monotonic() + 5
+    detail = None
+    while time.monotonic() < deadline:
+        try:
+            detail = get_json(f"{server.url}/api/runs/{run_id}")
+        except urllib.error.HTTPError:
+            detail = None
+        if detail is not None and predicate(detail):
+            return detail
+        time.sleep(0.005)
+    raise AssertionError(f"detail never matched: {detail}")
+
+
+def test_observation_lights_before_cycle_and_reconciles() -> None:
+    release = threading.Event()
+
+    class SlowForm(Form):
+        def act(self, world, ctx):
+            release.wait(timeout=5)
+            return super().act(world, ctx)
+
+    with DashboardServer(port=0) as server:
+        machine = Machine("demo", states=[SlowForm(), Sent()])
+        reporter = DashboardReporter(machine.snapshot(), server.url)
+        world = {"stage": "form"}
+        runner = threading.Thread(
+            target=machine.run,
+            args=(world, {}),
+            kwargs={
+                "poll": 0,
+                "on_cycle": reporter,
+                "on_observe": reporter.on_observe,
+            },
+        )
+        runner.start()
+        # Acting on form: provisional, and no cycle, count, or
+        # transition invented for it.
+        detail = wait_for_detail(
+            server, reporter.run_id, lambda d: d["provisional"] is not None
+        )
+        assert detail["provisional"]["observation"]["observed"] == "form"
+        assert detail["provisional"]["observation"]["evidence"]["form"] == {
+            "form shown": True
+        }
+        assert detail["cycles"] == []
+        assert detail["cycle_count"] == 0
+        assert detail["last_transition"] is None
+        assert detail["dynamic_edges"] == []
+        assert detail["last_observed"] == "form"
+        assert detail["provisional"] is not None
+        runs = get_json(f"{server.url}/api/runs")["runs"]
+        assert runs[0]["provisional"] is True
+        assert runs[0]["last_observed"] == "form"
+        assert runs[0]["cycle_count"] == 0
+        release.set()
+        runner.join(timeout=5)
+        assert reporter.close(timeout=5)
+        assert reporter.sent == 2
+        assert reporter.sent_observations == 2
+        detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
+        assert detail["provisional"] is None
+        assert [c["cycle"]["observed"] for c in detail["cycles"]] == [
+            "form",
+            "sent",
+        ]
+        assert detail["last_transition"] == {
+            "source": "form",
+            "target": "sent",
+            "seq": 2,
+        }
+
+
+def store_envelopes() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Observation and cycle envelopes for a, then b, in eseq order."""
+
+    def observation(eseq: int, observed: str, cycle: int) -> dict[str, Any]:
+        return {
+            "run_id": "r1",
+            "eseq": eseq,
+            "ts": time.time(),
+            "observation": {
+                "machine": "demo",
+                "cycle": cycle,
+                "observed": observed,
+                "candidates": [observed],
+                "evidence": {observed: {observed: True}},
+                "expected": None,
+            },
+        }
+
+    def cycle(eseq: int, seq: int, observed: str | None, number: int) -> Any:
+        return {
+            "run_id": "r1",
+            "seq": seq,
+            "eseq": eseq,
+            "ts": time.time(),
+            "cycle": {
+                "cycle": number,
+                "observed": observed,
+                "outcome": "none",
+                "evidence": {},
+                "candidates": [observed] if observed else [],
+                "expected": None,
+            },
+        }
+
+    return (
+        {
+            "obs_a": observation(1, "a", 1),
+            "cycle_a": cycle(2, 1, "a", 1),
+            "obs_b": observation(3, "b", 2),
+            "cycle_b": cycle(4, 2, "b", 2),
+        },
+        {"machine": "demo", "snapshot": None, "dropped": 0, "closed": False},
+    )
+
+
+def test_store_applies_events_in_eseq_order_across_batches() -> None:
+    events, base = store_envelopes()
+    store = DashboardStore()
+    # One batch, lists apart: observation b is provisional, and
+    # no transition exists until cycle b lands.
+    store.ingest(
+        "r1",
+        {
+            **base,
+            "cycles": [events["cycle_a"]],
+            "observations": [events["obs_a"], events["obs_b"]],
+        },
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"]["observation"]["observed"] == "b"
+    assert detail["cycle_count"] == 1
+    assert detail["last_transition"] is None
+    assert detail["dynamic_edges"] == []
+    # Cycle b reconciles its own observation.
+    store.ingest("r1", {**base, "cycles": [events["cycle_b"]], "observations": []})
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"] is None
+    assert detail["last_transition"] == {"source": "a", "target": "b", "seq": 2}
+
+
+def test_store_late_cycle_never_clears_newer_observation() -> None:
+    events, base = store_envelopes()
+    store = DashboardStore()
+    # Observation of the next turn lands first, then the previous
+    # cycle arrives late: the acting state stays lit.
+    store.ingest(
+        "r1",
+        {**base, "cycles": [], "observations": [events["obs_a"], events["obs_b"]]},
+    )
+    store.ingest("r1", {**base, "cycles": [events["cycle_a"]], "observations": []})
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"]["observation"]["observed"] == "b"
+    assert detail["last_transition"] is None
+
+
+def test_store_observations_alone_invent_no_history() -> None:
+    events, base = store_envelopes()
+    store = DashboardStore()
+    store.ingest(
+        "r1",
+        {**base, "cycles": [], "observations": [events["obs_a"], events["obs_b"]]},
+    )
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"]["observation"]["observed"] == "b"
+    assert detail["cycles"] == []
+    assert detail["last_transition"] is None
+    assert detail["dynamic_edges"] == []
+    # The observed graph still draws the acting state, from the
+    # evidence every observation carries.
+    assert [s["name"] for s in detail["snapshot"]["states"]] == ["b"]
+    # Closing ends a provisional whose cycle never arrived.
+    store.ingest("r1", {**base, "cycles": [], "observations": [], "closed": True})
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"] is None
+
+
+def test_store_unknown_cycle_reconciles_and_keeps_transition() -> None:
+    events, base = store_envelopes()
+    store = DashboardStore()
+    unknown = {
+        "run_id": "r1",
+        "seq": 3,
+        "eseq": 5,
+        "ts": time.time(),
+        "cycle": {
+            "cycle": 3,
+            "observed": None,
+            "outcome": None,
+            "evidence": {},
+            "candidates": [],
+            "expected": None,
+        },
+    }
+    store.ingest(
+        "r1",
+        {
+            **base,
+            "cycles": [events["cycle_a"], events["cycle_b"]],
+            "observations": [events["obs_a"], events["obs_b"]],
+        },
+    )
+    # Unknown confirms no state and reports no observation; its
+    # cycle clears any provisional and keeps the last transition.
+    store.ingest("r1", {**base, "cycles": [unknown], "observations": []})
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["provisional"] is None
+    assert detail["last_observed"] is None
+    assert detail["last_transition"] == {"source": "a", "target": "b", "seq": 2}
+
+
+def test_reporter_eseq_survives_resume_numbering_restart() -> None:
+    class Gate(State):
+        name = "gate"
+        handoff = True
+        need = "a code"
+        transitions = {"sent": "code accepted"}
+
+        def detect(self, world):
+            return world["stage"] == "gate"
+
+        def act(self, world, ctx):
+            if ctx.get("code"):
+                world["stage"] = "sent"
+                return Expect("sent")
+            return Done()
+
+    payloads: list[dict[str, Any]] = []
+    reporter = DashboardReporter(
+        _sender=lambda url, payload, timeout: payloads.append(payload)
+    )
+    machine = Machine("demo", states=[Gate(), Sent()])
+    world = {"stage": "gate"}
+    ctx: dict[str, Any] = {}
+    machine.run(world, ctx, poll=0, on_cycle=reporter, on_observe=reporter.on_observe)
+    assert reporter.flush(timeout=5)
+    ctx["code"] = "123456"
+    result = machine.resume(
+        world, ctx, poll=0, on_cycle=reporter, on_observe=reporter.on_observe
+    )
+    assert isinstance(result, Finished)
+    assert reporter.close(timeout=5)
+    eseqs = [
+        envelope["eseq"]
+        for payload in payloads
+        for envelope in payload["cycles"] + payload["observations"]
+    ]
+    assert sorted(eseqs) == list(range(1, len(eseqs) + 1))
+    observed = [
+        (e["observation"]["cycle"], e["observation"]["observed"])
+        for payload in payloads
+        for e in payload["observations"]
+    ]
+    # Cycle numbers restart on resume; eseq above does not.
+    assert observed == [(1, "gate"), (1, "gate"), (2, "sent")]
+
+
+def test_async_observation_lights_before_cycle() -> None:
+    release = asyncio.Event()
+
+    class Loading(AsyncState):
+        name = "loading"
+        transitions = {"ready": ""}
+
+        async def detect(self, world):
+            return world["stage"] == "loading"
+
+        async def act(self, world, ctx):
+            await release.wait()
+            world["stage"] = "ready"
+            return Expect("ready")
+
+    class Ready(AsyncState):
+        name = "ready"
+        final = True
+
+        async def detect(self, world):
+            return world["stage"] == "ready"
+
+    async def main() -> None:
+        with DashboardServer(port=0) as server:
+            machine = AsyncMachine("demo", states=[Loading(), Ready()])
+            reporter = AsyncDashboardReporter(machine.snapshot(), server.url)
+            task = asyncio.create_task(
+                machine.run(
+                    {"stage": "loading"},
+                    {},
+                    poll=0,
+                    on_cycle=reporter,
+                    on_observe=reporter.on_observe,
+                )
+            )
+            deadline = asyncio.get_running_loop().time() + 5
+            detail = None
+            while asyncio.get_running_loop().time() < deadline:
+                try:
+                    detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
+                except urllib.error.HTTPError:
+                    detail = None
+                if detail is not None and detail["provisional"] is not None:
+                    break
+                await asyncio.sleep(0.005)
+            assert detail is not None and detail["provisional"] is not None
+            assert detail["provisional"]["observation"]["observed"] == "loading"
+            assert detail["cycles"] == []
+            release.set()
+            result = await task
+            assert isinstance(result, Finished)
+            assert await reporter.close(timeout=5)
+            assert reporter.sent_observations == 2
+            detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
+            assert detail["provisional"] is None
+            assert detail["last_transition"]["target"] == "ready"
+
+    asyncio.run(main())
+
+
+def test_full_queue_counts_dropped_observations_apart() -> None:
+    release = threading.Event()
+    payloads: list[dict[str, Any]] = []
+
+    def blocking_sender(url: str, payload: dict[str, Any], timeout: float) -> None:
+        payloads.append(payload)
+        release.wait(timeout=5)
+
+    reporter = DashboardReporter(
+        queue_size=2,
+        batch_size=1,
+        _sender=blocking_sender,
+    )
+    reporter.on_observe(make_observation())
+    deadline = time.monotonic() + 5
+    while not payloads and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert payloads
+    reporter.on_observe(make_observation())
+    reporter.on_cycle(make_cycle())
+    reporter.on_observe(make_observation())  # drops the queued observation
+    reporter.on_cycle(make_cycle())  # drops the queued cycle
+    assert reporter.dropped_observations == 1
+    assert reporter.dropped == 1
+    release.set()
+    assert reporter.close(timeout=5)
+    assert payloads[-1]["dropped"] == 1
+    assert payloads[-1]["dropped_observations"] == 1
+    assert reporter.sent_observations == 2
+    assert reporter.sent == 1
+
+
+def test_failed_post_counts_observations_apart_and_never_raises() -> None:
+    def dead_sender(url: str, payload: dict[str, Any], timeout: float) -> None:
+        raise OSError("dashboard down")
+
+    reporter = DashboardReporter(_sender=dead_sender)
+    reporter.on_observe(make_observation())
+    reporter.on_cycle(make_cycle())
+    assert reporter.close(timeout=0.5) is False
+    assert reporter.dropped_observations == 1
+    assert reporter.dropped == 1
+
+
+def test_page_marks_provisional_observed() -> None:
+    assets = files("expect_observe_dashboard") / "assets"
+    script = (assets / "index.js").read_text()
+    assert "detail.provisional" in script
+    assert "node.observed" in script
+    assert "observed-badge" in script
+    assert "renderProvisional" in script
+    style = (assets / "index.css").read_text()
+    assert ".observed-badge" in style
+    assert ".evidence-group.provisional" in style
+    page = (assets / "index.html").read_text()
+    assert "dashed border while observed" in page
