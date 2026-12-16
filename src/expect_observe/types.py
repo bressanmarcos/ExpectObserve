@@ -230,6 +230,48 @@ RunResult = Finished | Paused
 
 
 @dataclass(frozen=True)
+@dataclass(frozen=True)
+class Observation:
+    """One confirmed observation, reported through ``on_observe``.
+
+    Handed to the caller after the observed state is inferred and
+    before ``act()`` runs, so a watcher can show the current state
+    without waiting for the cycle to finish. It is a portrait of
+    that instant: reobservation before ``act()`` may still find the
+    state gone and abort the action, and a final state, a stop, or
+    a guard may keep ``act()`` from running at all. Unknown and
+    ambiguous turns confirm no state, so they report no
+    observation; ``on_unknown``, ``on_anomaly``, and ``on_cycle``
+    carry those turns. Names and booleans only, never the world or
+    the context.
+
+    Attributes:
+        machine: Name of the machine that observed.
+        cycle: Cycle number in this stretch of the job, from 1.
+            ``resume()`` starts a new stretch, so numbering restarts.
+        observed: State confirmed by observation this cycle.
+        candidates: States whose ``detect()`` matched, before
+            priority, history, and expectation broke any tie, in
+            declaration order.
+        evidence: Named evidence from every state at observation,
+            keyed by state name. A state whose detector raised has
+            no entry.
+        expected: Destinations the previous action expected when
+            the cycle started, or ``None`` when nothing was
+            expected.
+    """
+
+    machine: str
+    cycle: int
+    observed: StateName
+    candidates: tuple[StateName, ...]
+    evidence: ObservedEvidence
+    expected: tuple[StateName, ...] | None
+
+
+
+
+@dataclass(frozen=True)
 class Cycle:
     """One turn of the loop, reported through ``on_cycle``.
 
