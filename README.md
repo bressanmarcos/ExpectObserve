@@ -190,7 +190,8 @@ Read in order. Each page teaches one thing, example first:
    `act`, `Expect`, `Stay`, `Done`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
-   observing every cycle with `on_cycle`.
+   watching each observation
+   with `on_observe`, observing every cycle with `on_cycle`.
 3. [Browser automation](docs/browser-automation.md): the Playwright
    and Selenium shape, confirmed actions, unexpected branches.
 4. [Pause for a human](docs/handoff.md): handoff, `Paused`,
