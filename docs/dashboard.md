@@ -1,10 +1,11 @@
 # Watch a machine run
 
 The dashboard is a local web page that shows executions as they
-report cycles: the declared graph with the current state, the
-previous state, and the last transition lit, dynamic edges
-derived from the observed flow, and the current cycle with its
-evidence grouped by state.
+run: the declared graph with the current state, the previous
+state, and the last transition lit, dynamic edges derived from
+the observed flow, and the current cycle with its evidence
+grouped by state. Reporting observations as well as cycles
+lights the current state before its action finishes.
 Several machines can report to one server, from one process or
 many.
 
@@ -32,11 +33,14 @@ application. `--host` and `--port` move it when you mean to.
 
 ## Report a machine
 
-A reporter is an `on_cycle` callback. It only enqueues each cycle
-and returns; a separate thread posts batches, so a slow or missing
+A reporter is an `on_cycle` callback, and its `on_observe`
+method is the matching `on_observe` callback. Both only enqueue
+and return; a separate thread posts batches, so a slow or missing
 dashboard never takes time from the machine and never raises into
-its run. A full queue drops the oldest cycle and counts the drop,
-shown on the page.
+its run. A full queue drops the oldest event and counts the drop,
+cycles and observations counted apart and shown on the page: a
+lost observation only means the page lit the state at its cycle
+instead of before the action.
 
 The reporter never receives the machine. It receives the declared
 shape as data, `machine.snapshot()`: a frozen, serializable
@@ -44,7 +48,7 @@ shape as data, `machine.snapshot()`: a frozen, serializable
 priorities, final and handoff marks, and the near-miss
 sensitivity, sent with the first batch so the page can draw
 states and edges never visited. The core knows nothing of the
-dashboard, and the dashboard knows no machine: cycles and a
+dashboard, and the dashboard knows no machine: observations, cycles, and a
 snapshot are the whole coupling.
 
 ```python
@@ -78,7 +82,13 @@ class Sent(State):
 server = DashboardServer(port=0).start()
 machine = Machine("demo", states=[Form(), Sent()])
 reporter = DashboardReporter(machine.snapshot(), server.url)
-result = machine.run({"stage": "form"}, ctx={}, poll=0, on_cycle=reporter)
+result = machine.run(
+    {"stage": "form"},
+    ctx={},
+    poll=0,
+    on_cycle=reporter,
+    on_observe=reporter.on_observe,
+)
 reporter.close()
 with urllib.request.urlopen(f"{server.url}/api/runs") as response:
     runs = json.loads(response.read())["runs"]
@@ -90,7 +100,7 @@ server.stop()
 the command runs, for opening the page from an execution. Port `0`
 picks a free port and `server.url` reports it.
 
-`close()` flushes the last cycles and marks the execution ended,
+`close()` flushes the last events and marks the execution ended,
 bounded by a short timeout: a dead dashboard returns `False`
 instead of holding the process. One reporter is one execution.
 Reuse it across `resume()` stretches of the same job and the
@@ -98,12 +108,13 @@ execution stays whole, ordered by the reporter's own sequence
 even though cycle numbers restart. A new job gets a new reporter.
 
 On `AsyncMachine`, `AsyncDashboardReporter` is the twin: the async
-callback enqueues and returns, a separate task posts, and
+callbacks enqueue and return, a separate task posts, and
 `await reporter.close()` flushes. It takes the same snapshot or
-bare URL.
+bare URL, and wires up the same way:
+`on_cycle=reporter, on_observe=reporter.on_observe`.
 
 The snapshot is optional. `DashboardReporter(server.url)`, or no
-argument for the default local server, reports cycles only: the
+argument for the default local server, reports events only: the
 page then draws the states and moves observation actually
 reached, expected edges from outcomes, every other observed move
 dynamic, and near misses at the default sensitivity. What the
@@ -132,8 +143,10 @@ configured near-miss sensitivity.
   states outside the declared transitions, the wildcard
   permission, and priority crossings, counted and dashed orange,
   the library rule.
-- The current cycle: observed state or unknown, candidates,
-  expected destinations, outcome, and dropped cycles. Evidence
+- The current state while it acts, marked observed, with its
+  evidence; then the current cycle it reconciles into: observed
+  state or unknown, candidates, expected destinations, outcome,
+  and dropped cycles and observations. Evidence
   is grouped by state, each group holding its checks, its
   detector time, and its detector error when one raised. On an
   unknown cycle no state lights, and near misses name the states
@@ -142,7 +155,13 @@ configured near-miss sensitivity.
 
 Executions and cycles are kept in memory, bounded, newest kept.
 Nothing is persisted: restart the server and the page starts
-empty. The observed state is the last reported cycle, so the page
-lags the machine by at most one cycle.
+empty. An observation is provisional: it lights the state and
+its evidence, and the cycle that follows in the reporter's event
+order reconciles it, across `resume()` stretches where cycle
+numbers restart. History, counts, dynamic edges, and the last
+transition come from cycles alone. An unknown or ambiguous turn
+confirms no state and reports no observation, so the page keeps
+the last lit state until that turn's cycle lands and shows the
+unknown with its near misses.
 
 Next: [Diagrams and API](diagrams-and-api.md).

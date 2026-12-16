@@ -201,8 +201,8 @@ Read in order. Each page teaches one thing, example first:
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
    that rest, and the async twin.
 7. [Watch a machine run](docs/dashboard.md): a local page listing
-   executions, the graph with the observed state lit, and the
-   current cycle.
+   executions, the graph with the observed state lit before its
+   action finishes, and the current cycle.
 8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 

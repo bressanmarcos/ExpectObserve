@@ -41,9 +41,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   observed-only graph, never the machine itself, and are
   `on_cycle` callbacks that only
   enqueue: a separate thread or task posts batches, a full queue
-  drops the oldest cycle and counts it, and a slow or missing
+  drops the oldest event and counts it, and a slow or missing
   dashboard never takes time from the watched machine or raises
-  into its run. Executions live in bounded server memory. The
+  into its run. Their `on_observe` methods take the matching
+  callback slot: observations and cycles share one queue and one
+  monotonic event sequence, so the page lights the observed
+  state, dashed and badged as observed, before `act()` finishes,
+  and the cycle that follows in event order reconciles it, across
+  `resume()` stretches where cycle numbers restart. Provisional
+  state invents no cycle, count, edge, or last transition, and
+  dropped observations count apart from dropped cycles. Executions live in bounded server memory. The
   page ships as files with their own extensions,
   `assets/index.html`, `assets/index.css`, and `assets/index.js`,
   in the dashboard wheel and sdist. The graph is laid out by
