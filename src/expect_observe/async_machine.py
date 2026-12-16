@@ -54,6 +54,7 @@ class AsyncMachine(_MachineBase):
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
+        near_miss_max_missing: int = 1,
     ) -> None:
         """Create a machine from asynchronous state instances.
 
@@ -75,6 +76,8 @@ class AsyncMachine(_MachineBase):
             reobserve_before_act: Reobserve right before acting, as
                 in :class:`Machine`, on by default and overridable
                 per state.
+            near_miss_max_missing: Near-miss sensitivity on
+                observation anomalies, as in :class:`Machine`.
 
         Raises:
             ValueError: If the definition cannot run as declared, as
@@ -91,6 +94,7 @@ class AsyncMachine(_MachineBase):
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
+            near_miss_max_missing=near_miss_max_missing,
         )
 
     async def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:

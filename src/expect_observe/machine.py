@@ -48,6 +48,10 @@ class _MachineBase:
             again right before its ``act()``, aborting the action
             when the state no longer matches. On by default; a state
             overrides it with its own ``reobserve_before_act``.
+        near_miss_max_missing: Most failed checks a state may have
+            and still be named a near miss on an ``unknown`` or
+            ``ambiguous`` anomaly, given at least one check held.
+            Default 1; zero turns near misses off.
         observed: Recorded transitions keyed by ``(source, target)``.
         evidence: Named ``detect()`` evidence from the last observation,
             keyed by state name.
@@ -65,6 +69,7 @@ class _MachineBase:
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
+        near_miss_max_missing: int = 1,
     ) -> None:
         """Create the machine over a fresh decision core."""
         self._core = _Core(
@@ -78,6 +83,7 @@ class _MachineBase:
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
+            near_miss_max_missing=near_miss_max_missing,
         )
 
     @property
@@ -109,6 +115,11 @@ class _MachineBase:
     def reobserve_before_act(self) -> bool:
         """Whether states reobserve right before acting, by default."""
         return self._core.reobserve_before_act
+
+    @property
+    def near_miss_max_missing(self) -> int:
+        """Most failed checks a near miss may carry; zero is off."""
+        return self._core.near_miss_max_missing
 
     @property
     def perpetual(self) -> bool:
@@ -236,6 +247,7 @@ class Machine(_MachineBase):
         perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
+        near_miss_max_missing: int = 1,
     ) -> None:
         """Create a machine from synchronous state instances.
 
@@ -270,6 +282,14 @@ class Machine(_MachineBase):
                 aborted actions loop. Detectors are meant to be
                 cheap and pure by design, since they already run
                 every cycle.
+            near_miss_max_missing: Sensitivity of the near-miss
+                summary on ``unknown`` and ``ambiguous`` anomalies:
+                a state with at least one check held and at most
+                this many failed is named in
+                ``Anomaly.near_misses`` with the labels that did
+                not hold. Default 1 names the state that failed by
+                one condition; raise it for more context, or pass
+                zero to turn the summary off.
             perpetual: Run without needing a final state. The job
 
                 ends when the caller stops it, at a final state if one
@@ -299,6 +319,7 @@ class Machine(_MachineBase):
             perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
+            near_miss_max_missing=near_miss_max_missing,
         )
 
     def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:

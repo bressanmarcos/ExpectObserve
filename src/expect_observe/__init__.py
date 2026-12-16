@@ -36,6 +36,10 @@ Observation follows a uniqueness guard: exactly one candidate state may
 match, or history must break the tie (last observed state, declared and
 observed transitions, and the expected state from the last action). When
 neither closes, observation raises :class:`Anomaly` instead of guessing.
+That anomaly names its near misses: states with at least one check held
+and at most ``near_miss_max_missing`` failed, default one, with the
+labels that did not hold, so a state that failed by one condition reads
+without scanning the raw evidence of every state.
 
 Declared transitions feed diagrams and validation. Transitions that
 happen without being declared are accepted in lenient mode, recorded,
@@ -100,6 +104,7 @@ from expect_observe.types import (
     Expect,
     Finished,
     Mode,
+    NearMiss,
     ObservedEvidence,
     Outcome,
     Paused,
@@ -122,6 +127,7 @@ __all__ = [
     "Machine",
     "MachineAlreadyRan",
     "Mode",
+    "NearMiss",
     "NoActiveRun",
     "ObservedEvidence",
     "Outcome",

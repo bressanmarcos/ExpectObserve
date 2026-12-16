@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Near misses on observation anomalies: `unknown` and
+  `ambiguous` carry `Anomaly.near_misses`, frozen `NearMiss`
+  values naming each state that held at least one check and
+  failed at most `near_miss_max_missing` (new machine argument,
+  default 1, zero off), with the labels that did not hold,
+  fewest missing first. A plain boolean detector is never near,
+  and other anomaly kinds carry an empty tuple.
+
 ## [0.3.0]
 
 - `on_cycle` on `run()` and `resume()`: every turn of the loop

@@ -119,6 +119,7 @@ def validate_machine_args(
     max_acts_per_state: int | None,
     unknown_grace_cycles: int,
     reobserve_before_act: bool = True,
+    near_miss_max_missing: int = 1,
 ) -> None:
     """Reject machine arguments that cannot describe a bounded job."""
     if not isinstance(name, str) or not name:
@@ -135,3 +136,11 @@ def validate_machine_args(
         or unknown_grace_cycles < 0
     ):
         raise ValueError("unknown_grace_cycles must be zero or positive")
+    if (
+        isinstance(near_miss_max_missing, bool)
+        or not isinstance(near_miss_max_missing, int)
+        or near_miss_max_missing < 0
+    ):
+        raise ValueError(
+            "near_miss_max_missing must be zero or positive; zero turns near misses off"
+        )
