@@ -6,6 +6,60 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `dashboard` on `run()` and `resume()`, for `Machine` and
+  `AsyncMachine`. `True` starts a local dashboard on the default
+  port, prints the URL once, and does not open a browser. If that
+  port is taken, `DashboardPortInUse` is raised and the run does
+  not start. `0`, or a URL whose port is `0`, takes any free port.
+  A URL reports to a dashboard that is already running. Several
+  executions can share it, and the server separates them by
+  `run_id`. Omitted or `False`, watching stays off and the
+  dashboard package is not imported. The extra is a separate
+  install, `pip install "expect-observe[dashboard]"`; if it is
+  missing, `DashboardNotInstalled` is raised and the run does not
+  start. The snapshot is sent automatically. Caller `on_observe`
+  and `on_cycle` callbacks still run: both are called, and the
+  first exception is raised again. `run_id` is generated on the
+  first watched call, stored on the machine, and reused by
+  `resume()`. Each call builds its own reporter and closes it
+  when the call ends, including an anomaly, after a short flush.
+  The shared dashboard stays up.
+- `machine.snapshot()`: the declared shape as a frozen,
+  serializable `MachineSnapshot` of `StateSnapshot` and
+  `TransitionSnapshot` values, states with name, label, checks,
+  priority, final, and handoff, declared transitions with labels
+  and wildcard permission as a `"*"` target, plus mode, perpetual
+  flag, and near-miss sensitivity. No state instance travels with
+  it, so consumers of the definition never know the machine.
+- Dashboard in its own distribution, `expect-observe-dashboard`
+  with its code in `src/expect_observe_dashboard/` beside the
+  core package, so the core wheel carries no page files or
+  vendored graph library. The
+  `dashboard` extra is a real dependency on it, versions move
+  together, and one release tag publishes both. Its Python code
+  is standard library only like the core.
+  `python -m expect_observe_dashboard` serves a
+  local page listing executions, drawing the declared graph with
+  the current state, the previous state, and the last transition
+  lit, deriving dynamic edges from the observed flow, and
+  showing the current state with its evidence grouped by state.
+  `DashboardReporter` and `AsyncDashboardReporter` receive a
+  `MachineSnapshot` from `machine.snapshot()`. The server address
+  is the `url` argument. An omitted snapshot draws the observed
+  graph only. The machine itself is never accepted.
+  Pass the reporter as `on_observe` and `on_cycle`: the
+  observation is enqueued as soon as the state is decided,
+  before `act()` runs, and the finished cycle replaces that
+  same turn with outcome, detector times, and errors. A separate
+  thread or task posts batches, a full queue drops the oldest
+  record and counts it, and a slow or missing dashboard never
+  takes time from the watched machine or raises into its run.
+  Executions live in bounded server memory. The page ships as
+  files with their own extensions, `assets/index.html`,
+  `assets/index.css`, and `assets/index.js`, in the dashboard
+  wheel and sdist. The graph uses Cytoscape.js 3.35.1, vendored
+  with its MIT license for offline use and no CDN.
+
 ## [0.5.0]
 
 - `on_observe` on `run()` and `resume()`: every observation

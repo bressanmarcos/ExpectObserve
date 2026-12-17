@@ -19,5 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - run: uv build
+      # One tag publishes both distributions, expect-observe and
+      # expect-observe-dashboard, at the same version. Each PyPI
+      # project needs its own trusted publisher for this workflow
+      # and environment.
+      - run: uv build --all-packages
       - uses: pypa/gh-action-pypi-publish@release/v1

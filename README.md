@@ -20,6 +20,30 @@ page is, so the same shape works for a robot, a file, or an API.
 - The framework never calls a method on the world.
 - Divergence is a named anomaly, never a silent guess.
 
+## Watch a run
+
+The dashboard is not part of the core install. Install it, then
+pass `dashboard=True` to `run()` or `resume()`:
+
+```bash
+pip install "expect-observe[dashboard]"
+```
+
+`pip install expect-observe-dashboard` installs that same package
+on its own. Either command is enough. The core stays small, and
+the page is only there when you ask for it.
+
+`dashboard=True` starts a local page on `http://127.0.0.1:8765`,
+prints that URL once, and does not open a browser. If that port is
+already taken, the run raises `DashboardPortInUse` and does not
+start. It does not pick another port. Pass `dashboard=0`, or a URL
+whose port is `0`, to take any free port. Pass a URL such as
+`http://127.0.0.1:8765` to report to a dashboard you already
+started. Several runs can report to one dashboard. The page
+separates them by `run_id`. Leave the argument out, or pass
+`False`, and watching stays off: the dashboard package is not
+imported.
+
 ## First example: log in, follow the screen
 
 You control the clicks. You do not control the next screen. One
@@ -33,6 +57,10 @@ The login page is local HTML so the example runs anywhere. Point
 ``page.goto()`` at a real site and keep the same states: evidence
 comes from locators, actions fill and click, and the machine follows
 the observed screen when the first password is rejected.
+
+``dashboard=True`` watches the run on a local page and prints the
+URL once. The dashboard is a separate install:
+``pip install "expect-observe[dashboard]"``.
 """
 
 from typing import Any
@@ -149,6 +177,7 @@ with sync_playwright() as playwright:
         ctx=ctx,
         poll=0.05,
         sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
+        dashboard=True,
     )
     print(result.state)
     # inbox
@@ -175,9 +204,19 @@ What to notice:
 pip install expect-observe
 ```
 
+That install is the core only. The dashboard is a separate package.
+Install it with the extra, or install the package itself:
+
+```bash
+pip install "expect-observe[dashboard]"
+pip install expect-observe-dashboard
+```
+
 Or with uv: `uv add expect-observe`
 
 Distribution: `expect-observe`. Import package: `expect_observe`.
+The dashboard distribution is `expect-observe-dashboard`, imported
+as `expect_observe_dashboard`.
 
 ## Learn
 
@@ -197,7 +236,10 @@ Read in order. Each page teaches one thing, example first:
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
    that rest, and the async twin.
-7. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
+7. [Watch a machine run](docs/dashboard.md): a local page listing
+   executions, the graph with the observed state lit, a state
+   timeline, and the selected state with its evidence.
+8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 
 ## Examples
@@ -216,6 +258,8 @@ Complete runnable programs:
 - [robot_supervisor.py](examples/robot_supervisor.py): a vacuum robot
   supervisory layer.
 - [async_login.py](examples/async_login.py): the login flow, async.
+- [desk_limits.py](examples/desk_limits.py): overlapping states,
+  unknown gaps, and an ambiguous stop.
 
 ## Development
 
@@ -229,4 +273,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The dashboard vendors
+[Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
+under its MIT license, included beside the vendored file in
+`src/expect_observe_dashboard/assets/`.

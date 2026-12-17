@@ -9,6 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from expect_observe_dashboard.server import (
+    DASHBOARD_ANNOUNCEMENT,
+    DEFAULT_DASHBOARD_URL,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 DOCS = sorted((ROOT / "docs").glob("*.md"))
@@ -23,6 +28,7 @@ EXPECTED_OUTPUT = {
     "robot_supervisor.py": "charging",
     "state_dependencies.py": "hot",
     "async_login.py": "inbox",
+    "desk_limits.py": "shipped",
 }
 
 
@@ -31,11 +37,27 @@ def python_blocks(markdown: str) -> list[str]:
 
 
 @pytest.mark.parametrize("page", [README, *DOCS], ids=lambda path: path.name)
-def test_doc_python_blocks_run(page: Path) -> None:
+def test_doc_python_blocks_run(page: Path, tmp_path: Path) -> None:
     blocks = python_blocks(page.read_text(encoding="utf-8"))
     assert blocks, page
-    for block in blocks:
-        namespace = {"__name__": "__main__"}
+    for index, block in enumerate(blocks):
+        # A block that starts a dashboard binds a port for the life
+        # of the process. Run it in a subprocess so the port is
+        # released when the block ends, and the example can bind the
+        # default port afterwards.
+        if "dashboard=" in block:
+            script = tmp_path / f"block_{index}.py"
+            script.write_text(block, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            assert result.returncode == 0, result.stderr
+            continue
+        namespace: dict[str, object] = {"__name__": "__main__"}
         with redirect_stdout(StringIO()):
             exec(compile(block, str(page), "exec"), namespace)
 
@@ -67,7 +89,14 @@ def test_readme_print_comments_match_example_output() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert commented_output == result.stdout.strip().splitlines()
+    # run(dashboard=True) prints the dashboard URL between the
+    # diagram print and the final state print. The comments cover
+    # those two prints. The announcement sits between them.
+    expected = commented_output
+    if "dashboard=True" in example:
+        announcement = DASHBOARD_ANNOUNCEMENT.format(url=DEFAULT_DASHBOARD_URL)
+        expected = [*commented_output[:-1], announcement, commented_output[-1]]
+    assert expected == result.stdout.strip().splitlines()
     assert commented_output[-1] == "inbox"
 
 

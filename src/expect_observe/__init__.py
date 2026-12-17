@@ -68,6 +68,13 @@ outside a run it raises :class:`NoActiveRun`. A popup state uses it
 to return where it interrupted without bookkeeping in ``ctx``,
 which stays entirely the caller's.
 
+``machine.snapshot()`` returns the declared shape as a frozen
+:class:`MachineSnapshot`: states, declared transitions with labels,
+and the configuration a consumer of the definition needs, plain
+serializable data with no state instance in it. Tests, diagrams,
+auditors, and watchers consume that value without knowing the
+machine, and the machine knows none of them.
+
 Passing ``on_observe`` to ``run()`` or ``resume()`` reports every
 observation as a frozen :class:`Observation` after the evidence
 is decided and before ``act()`` runs, for a watcher that should
@@ -84,6 +91,15 @@ paused, and anomaly cycles alike. What to do with it, such as
 writing a journal, belongs to the caller; the library opens no
 file, and without a callback nothing is timed or built.
 
+``dashboard=True`` on ``run()`` or ``resume()`` watches the job
+on a local page. The dashboard is a separate install,
+``pip install "expect-observe[dashboard]"``. Without the
+argument, or with ``False``, that package is not imported.
+``dashboard=0`` takes any free port. A URL reports to a
+dashboard that is already running. Several executions may
+report to the same host. The page separates them by
+``run_id``.
+
 A machine runs a finite task by default, ending at a final state or
 ``Done``. With ``perpetual=True`` it needs no final state: it keeps
 observing and acting, resting in a state with ``Stay`` or ``None`` when there is
@@ -97,6 +113,8 @@ import logging
 from expect_observe.async_machine import AsyncMachine
 from expect_observe.errors import (
     Anomaly,
+    DashboardNotInstalled,
+    DashboardPortInUse,
     MachineAlreadyRan,
     NoActiveRun,
     ResumeNotAllowed,
@@ -111,6 +129,7 @@ from expect_observe.types import (
     Evidence,
     Expect,
     Finished,
+    MachineSnapshot,
     Mode,
     NearMiss,
     Observation,
@@ -120,7 +139,9 @@ from expect_observe.types import (
     Paused,
     RunResult,
     StateName,
+    StateSnapshot,
     Stay,
+    TransitionSnapshot,
     UnknownState,
 )
 
@@ -129,6 +150,8 @@ __all__ = [
     "AsyncMachine",
     "AsyncState",
     "Cycle",
+    "DashboardNotInstalled",
+    "DashboardPortInUse",
     "Detection",
     "Done",
     "Evidence",
@@ -136,6 +159,7 @@ __all__ = [
     "Finished",
     "Machine",
     "MachineAlreadyRan",
+    "MachineSnapshot",
     "Mode",
     "NearMiss",
     "NoActiveRun",
@@ -149,7 +173,9 @@ __all__ = [
     "Runtime",
     "State",
     "StateName",
+    "StateSnapshot",
     "Stay",
+    "TransitionSnapshot",
     "UnknownState",
     "__version__",
     "get_runtime",

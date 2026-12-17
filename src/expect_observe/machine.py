@@ -13,6 +13,7 @@ from expect_observe.state import State, _detect_arity, _StateDefinition
 from expect_observe.types import (
     Cycle,
     Detection,
+    MachineSnapshot,
     Mode,
     Observation,
     ObservedEntry,
@@ -86,6 +87,8 @@ class _MachineBase:
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
         )
+        self._run_id: str | None = None
+        self._dashboard_seq = 0
 
     @property
     def name(self) -> str:
@@ -154,6 +157,16 @@ class _MachineBase:
     def observed(self, value: dict[tuple[StateName, StateName], ObservedEntry]) -> None:
         self._core.observed = value
 
+    @property
+    def run_id(self) -> str | None:
+        """Identity of this job on a dashboard, if watching was turned on.
+
+        Generated the first time ``run()`` or ``resume()`` is called
+        with ``dashboard`` set, then reused for the rest of the job,
+        including ``resume()``. ``None`` while watching is off.
+        """
+        return self._run_id
+
     def validate(self) -> Self:
         """Check the state definitions again, as construction did.
 
@@ -170,6 +183,33 @@ class _MachineBase:
         """
         self._core.validate()
         return self
+
+    def snapshot(self) -> MachineSnapshot:
+        """Return the declared shape as frozen serializable data.
+
+        States with name, label, checks, priority, final, and
+        handoff; declared transitions with their labels, wildcard
+        permission included as a ``"*"`` target; and the mode,
+        perpetual flag, and near-miss sensitivity a consumer of
+        the definition needs. No state instance, detector, action,
+        world, or context travels with it, and
+        ``json.dumps(asdict(snapshot))`` serializes it as it
+        stands, so a test, a diagram, an auditor, or a watcher
+        consumes the definition without knowing the machine, and
+        the machine knows none of them. Observed and dynamic
+        transitions are not in it, only declared ones.
+
+        Returns:
+            The frozen :class:`MachineSnapshot` of the definition
+            at call time. Mutating a state afterwards does not
+            change a snapshot already taken.
+
+        Raises:
+            ValueError: If the definition was mutated into a shape
+                that cannot run as declared, as in
+                :meth:`validate`.
+        """
+        return self._core.snapshot()
 
     def edges(
         self,
@@ -220,6 +260,20 @@ class _MachineBase:
             The SVG document.
         """
         return self._core.to_svg()
+
+    def _assign_run_id(self, run_id: str) -> None:
+        """Store the job's dashboard id the first time it is needed."""
+        if self._run_id is None:
+            self._run_id = run_id
+
+    def _dashboard_sequence(self) -> int:
+        """Last dashboard sequence reported for this job."""
+        return self._dashboard_seq
+
+    def _note_dashboard_seq(self, seq: int) -> None:
+        """Remember how far reporting got, so a later stretch continues."""
+        if seq > self._dashboard_seq:
+            self._dashboard_seq = seq
 
 
 class Machine(_MachineBase):
@@ -556,6 +610,7 @@ class Machine(_MachineBase):
         on_unknown: Callable[[UnknownState], None] | None = None,
         on_cycle: Callable[[Cycle], None] | None = None,
         on_observe: Callable[[Observation], None] | None = None,
+        dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
@@ -676,6 +731,32 @@ class Machine(_MachineBase):
                 earned is raised. Without a callback nothing is
                 copied or built. A callback that raises ends the
                 run before the action, like ``on_cycle``.
+            dashboard: Where to show this run. ``None`` or ``False``
+                leaves watching off: the dashboard package is not
+                imported and the run pays nothing for it. ``True``
+                starts a local dashboard on the default port, prints
+                its URL once, and does not open a browser. If that
+                port is taken, :class:`DashboardPortInUse` is raised
+                and the run does not start. Another port is not
+                chosen. ``0``, or a URL whose port is ``0``, is the
+                request that takes any free port. A URL reports to a
+                dashboard that is already running, for example the
+                default local URL printed when ``dashboard=True``.
+                Several executions may report to that same host.
+                The server separates them
+                by ``run_id``. The declared snapshot is sent
+                automatically. ``on_observe`` and ``on_cycle`` still
+                run: the caller's callback and the dashboard are
+                both called, and the first exception is raised again
+                after both. The ``run_id`` is generated the first
+                time watching is on, stored on the machine, and
+                reused by :meth:`resume`. Each call builds its own
+                reporter and closes it when the call ends, including
+                an anomaly or any other exception, flushing with a
+                short timeout. A shared dashboard stays up. Only
+                this call's queue closes. If the dashboard extra is
+                not installed, :class:`DashboardNotInstalled` is
+                raised and the run does not start.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -689,24 +770,41 @@ class Machine(_MachineBase):
                 ambiguous observation, state timeout,
                 act budget exhaustion, an undeclared transition in
                 strict mode, or exceeding ``max_cycles``.
-            ValueError: If ``max_cycles`` is not positive or ``poll``
-                is negative.
+            DashboardNotInstalled: If ``dashboard`` is set and the
+                extra is not installed. The run does not start.
+            DashboardPortInUse: If ``dashboard`` asked for a local
+                port that is already taken. The run does not start.
+            ValueError: If ``max_cycles`` is not positive, ``poll``
+                is negative, or ``dashboard`` is a negative port or
+                a URL that is not http or https.
+            TypeError: If ``dashboard`` is not a bool, a port, or a
+                URL.
         """
-        run = self._core.begin_run(poll, max_cycles)
-        return self._execute(
-            world,
-            ctx,
-            poll,
-            on_anomaly,
-            max_cycles,
-            should_stop,
-            sleep,
-            on_handoff,
-            on_unknown,
-            on_cycle,
-            on_observe,
-            run,
-        )
+        url = _dashboard_url(dashboard)
+        bound = None
+        try:
+            run = self._core.begin_run(poll, max_cycles)
+            if url is not None:
+                from expect_observe.watch import open_sync_dashboard
+
+                bound = open_sync_dashboard(self, url, on_observe, on_cycle)
+            return self._execute(
+                world,
+                ctx,
+                poll,
+                on_anomaly,
+                max_cycles,
+                should_stop,
+                sleep,
+                on_handoff,
+                on_unknown,
+                bound.on_cycle if bound is not None else on_cycle,
+                bound.on_observe if bound is not None else on_observe,
+                run,
+            )
+        finally:
+            if bound is not None:
+                bound.close()
 
     def resume(
         self,
@@ -721,6 +819,7 @@ class Machine(_MachineBase):
         on_unknown: Callable[[UnknownState], None] | None = None,
         on_cycle: Callable[[Cycle], None] | None = None,
         on_observe: Callable[[Observation], None] | None = None,
+        dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
 
@@ -769,6 +868,11 @@ class Machine(_MachineBase):
             on_observe: Optional per-observation callback, as in
                 :meth:`run`. Cycle numbering restarts in this
                 stretch.
+            dashboard: As in :meth:`run`. The ``run_id`` generated
+                on the first watched stretch is reused, so this
+                pause and the continuation are one execution. This
+                stretch gets its own reporter, closed when the call
+                ends. The shared dashboard stays up.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -779,24 +883,41 @@ class Machine(_MachineBase):
                 it never ran, ended at a final state or ``Done``
                 outside a handoff, raised an anomaly, or was stopped.
             Anomaly: As in :meth:`run`.
-            ValueError: If ``max_cycles`` is not positive or ``poll``
-                is negative. The pause survives a rejected argument.
+            DashboardNotInstalled: As in :meth:`run`. The pause
+                survives a missing extra.
+            DashboardPortInUse: As in :meth:`run`. The pause survives
+                a taken port.
+            ValueError: If ``max_cycles`` is not positive, ``poll``
+                is negative, or ``dashboard`` is not a usable target.
+                The pause survives a rejected argument.
+            TypeError: If ``dashboard`` is not a bool, a port, or a
+                URL. The pause survives a rejected argument.
         """
-        run = self._core.begin_resume(poll, max_cycles)
-        return self._execute(
-            world,
-            ctx,
-            poll,
-            on_anomaly,
-            max_cycles,
-            should_stop,
-            sleep,
-            on_handoff,
-            on_unknown,
-            on_cycle,
-            on_observe,
-            run,
-        )
+        url = _dashboard_url(dashboard)
+        bound = None
+        try:
+            run = self._core.begin_resume(poll, max_cycles)
+            if url is not None:
+                from expect_observe.watch import open_sync_dashboard
+
+                bound = open_sync_dashboard(self, url, on_observe, on_cycle)
+            return self._execute(
+                world,
+                ctx,
+                poll,
+                on_anomaly,
+                max_cycles,
+                should_stop,
+                sleep,
+                on_handoff,
+                on_unknown,
+                bound.on_cycle if bound is not None else on_cycle,
+                bound.on_observe if bound is not None else on_observe,
+                run,
+            )
+        finally:
+            if bound is not None:
+                bound.close()
 
     def _execute(
         self,
@@ -909,3 +1030,17 @@ class Machine(_MachineBase):
         except BaseException as exc:
             core.fail(exc)
             raise
+
+
+def _dashboard_url(dashboard: bool | int | str | None) -> str | None:
+    """Resolve ``dashboard`` to a URL, or ``None`` when watching is off.
+
+    ``None`` and ``False`` return before the dashboard package is
+    imported. Any other value imports it, and a missing extra or a
+    taken port raises before the job starts.
+    """
+    if dashboard is None or dashboard is False:
+        return None
+    from expect_observe.watch import prepare_dashboard
+
+    return prepare_dashboard(dashboard)

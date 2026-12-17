@@ -4,6 +4,10 @@ The login page is local HTML so the example runs anywhere. Point
 ``page.goto()`` at a real site and keep the same states: evidence
 comes from locators, actions fill and click, and the machine follows
 the observed screen when the first password is rejected.
+
+``dashboard=True`` watches the run on a local page and prints the
+URL once. The dashboard is a separate install:
+``pip install "expect-observe[dashboard]"``.
 """
 
 from typing import Any
@@ -120,6 +124,7 @@ with sync_playwright() as playwright:
         ctx=ctx,
         poll=0.05,
         sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
+        dashboard=True,
     )
     print(result.state)
     # inbox

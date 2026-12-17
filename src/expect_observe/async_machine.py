@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from expect_observe.core import _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
-from expect_observe.machine import _MachineBase
+from expect_observe.machine import _dashboard_url, _MachineBase
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import AsyncState, _detect_arity
 from expect_observe.types import (
@@ -319,6 +319,7 @@ class AsyncMachine(_MachineBase):
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
         on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
         on_observe: Callable[[Observation], Awaitable[None]] | None = None,
+        dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
@@ -372,6 +373,12 @@ class AsyncMachine(_MachineBase):
                 with the surviving candidates saying which.
                 Without it nothing is copied or built; a callback
                 that raises ends the run before the action.
+            dashboard: As in :meth:`Machine.run`. The reporter is
+                the async one, and its queue is closed with
+                ``await`` when the call ends, anomaly included. The
+                local server, when this call starts one, is the same
+                threaded server a sync machine would start. No
+                browser is opened.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -382,24 +389,40 @@ class AsyncMachine(_MachineBase):
             MachineAlreadyRan: If this machine already ran, including
                 while paused at a handoff.
             Anomaly: As in :meth:`Machine.run`.
-            ValueError: If ``max_cycles`` is not positive or ``poll``
-                is negative.
+            DashboardNotInstalled: As in :meth:`Machine.run`. The
+                run does not start.
+            DashboardPortInUse: As in :meth:`Machine.run`. The run
+                does not start.
+            ValueError: If ``max_cycles`` is not positive, ``poll``
+                is negative, or ``dashboard`` is not a usable target.
+            TypeError: If ``dashboard`` is not a bool, a port, or a
+                URL.
         """
-        run = self._core.begin_run(poll, max_cycles)
-        return await self._execute(
-            world,
-            ctx,
-            poll,
-            on_anomaly,
-            max_cycles,
-            should_stop,
-            sleep,
-            on_handoff,
-            on_unknown,
-            on_cycle,
-            on_observe,
-            run,
-        )
+        url = _dashboard_url(dashboard)
+        bound = None
+        try:
+            run = self._core.begin_run(poll, max_cycles)
+            if url is not None:
+                from expect_observe.watch import open_async_dashboard
+
+                bound = open_async_dashboard(self, url, on_observe, on_cycle)
+            return await self._execute(
+                world,
+                ctx,
+                poll,
+                on_anomaly,
+                max_cycles,
+                should_stop,
+                sleep,
+                on_handoff,
+                on_unknown,
+                bound.on_cycle if bound is not None else on_cycle,
+                bound.on_observe if bound is not None else on_observe,
+                run,
+            )
+        finally:
+            if bound is not None:
+                await bound.close()
 
     async def resume(
         self,
@@ -414,6 +437,7 @@ class AsyncMachine(_MachineBase):
         on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
         on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
         on_observe: Callable[[Observation], Awaitable[None]] | None = None,
+        dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
 
@@ -447,6 +471,8 @@ class AsyncMachine(_MachineBase):
             on_observe: Optional async per-observation callback,
                 as in :meth:`run`. Cycle numbering restarts in
                 this stretch.
+            dashboard: As in :meth:`run`, including the reused
+                ``run_id`` and a reporter closed when the call ends.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -455,24 +481,41 @@ class AsyncMachine(_MachineBase):
         Raises:
             ResumeNotAllowed: If the job is not paused at a handoff.
             Anomaly: As in :meth:`run`.
-            ValueError: If ``max_cycles`` is not positive or ``poll``
-                is negative. The pause survives a rejected argument.
+            DashboardNotInstalled: As in :meth:`run`. The pause
+                survives a missing extra.
+            DashboardPortInUse: As in :meth:`run`. The pause survives
+                a taken port.
+            ValueError: If ``max_cycles`` is not positive, ``poll``
+                is negative, or ``dashboard`` is not a usable target.
+                The pause survives a rejected argument.
+            TypeError: If ``dashboard`` is not a bool, a port, or a
+                URL. The pause survives a rejected argument.
         """
-        run = self._core.begin_resume(poll, max_cycles)
-        return await self._execute(
-            world,
-            ctx,
-            poll,
-            on_anomaly,
-            max_cycles,
-            should_stop,
-            sleep,
-            on_handoff,
-            on_unknown,
-            on_cycle,
-            on_observe,
-            run,
-        )
+        url = _dashboard_url(dashboard)
+        bound = None
+        try:
+            run = self._core.begin_resume(poll, max_cycles)
+            if url is not None:
+                from expect_observe.watch import open_async_dashboard
+
+                bound = open_async_dashboard(self, url, on_observe, on_cycle)
+            return await self._execute(
+                world,
+                ctx,
+                poll,
+                on_anomaly,
+                max_cycles,
+                should_stop,
+                sleep,
+                on_handoff,
+                on_unknown,
+                bound.on_cycle if bound is not None else on_cycle,
+                bound.on_observe if bound is not None else on_observe,
+                run,
+            )
+        finally:
+            if bound is not None:
+                await bound.close()
 
     async def _execute(
         self,
