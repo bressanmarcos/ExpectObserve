@@ -1,6 +1,6 @@
 [project]
 name = "expect-observe"
-version = "0.5.0"
+version = "0.6.0"
 description = "A framework for state-machine programming."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -28,7 +28,7 @@ dependencies = []
 # install carries no page files or vendored graph library. The
 # extra is a real dependency on it, pinned to the same minor
 # because versions move together.
-dashboard = ["expect-observe-dashboard>=0.5,<0.6"]
+dashboard = ["expect-observe-dashboard>=0.6,<0.7"]
 
 [project.urls]
 Homepage = "https://github.com/bressanmarcos/ExpectObserve"

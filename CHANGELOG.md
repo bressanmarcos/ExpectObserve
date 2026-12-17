@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0]
+
 - `dashboard` on `run()` and `resume()`, for `Machine` and
   `AsyncMachine`. `True` starts a local dashboard on the default
   port, prints the URL once, and does not open a browser. If that
