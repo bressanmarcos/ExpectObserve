@@ -361,3 +361,213 @@ def test_ambiguous_and_detector_error_are_named() -> None:
         page.get_by_text("Detector error: RuntimeError").wait_for()
         assert errors == []
         browser.close()
+
+
+def _graph_view(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const graph = document.getElementById('graph');
+          const frame = document.getElementById('graph-frame');
+          const cy = graph._cyreg.cy;
+          const box = graph.getBoundingClientRect();
+          const nodes = cy.nodes().map((node) => {
+            const point = node.renderedPosition();
+            const width = node.renderedWidth();
+            const height = node.renderedHeight();
+            return {
+              id: node.id(),
+              x: point.x,
+              y: point.y,
+              left: point.x - width / 2,
+              right: point.x + width / 2,
+              top: point.y - height / 2,
+              bottom: point.y + height / 2,
+            };
+          });
+          return {
+            width: box.width,
+            height: box.height,
+            frameHeight: frame.getBoundingClientRect().height,
+            zoom: cy.zoom(),
+            pan: cy.pan(),
+            nodes,
+          };
+        }"""
+    )
+
+
+def _assert_graph_fitted(view: dict) -> None:
+    # The diagram fills the frame and sits in the middle of it.
+    # The broken first paint left a tall empty frame with the nodes
+    # on the bottom edge.
+    assert view["nodes"]
+    tops = [node["top"] for node in view["nodes"]]
+    bottoms = [node["bottom"] for node in view["nodes"]]
+    span = max(bottoms) - min(tops)
+    assert span > view["height"] * 0.35
+    centroid = sum(node["y"] for node in view["nodes"]) / len(view["nodes"])
+    assert abs(centroid - view["height"] / 2) < 16
+    for node in view["nodes"]:
+        assert node["top"] >= 8
+        assert node["bottom"] <= view["height"] - 8
+        assert node["left"] >= -1
+        assert node["right"] <= view["width"] + 1
+
+
+def _wait_for_graph(page, count: int) -> None:
+    page.wait_for_function(
+        """(count) => {
+          const root = document.getElementById('graph');
+          const cy = root && root._cyreg && root._cyreg.cy;
+          return Boolean(cy && cy.nodes().length >= count);
+        }""",
+        arg=count,
+    )
+
+
+def test_small_graph_is_fitted_on_first_paint() -> None:
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        report_demo(server)
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(server.url)
+        _wait_for_graph(page, 2)
+        first = _graph_view(page)
+        _assert_graph_fitted(first)
+        xs = {node["id"]: node["x"] for node in first["nodes"]}
+        assert xs["state:form"] < xs["state:sent"] - 40
+        assert first["frameHeight"] < 220
+        page.wait_for_timeout(400)
+        again = _graph_view(page)
+        _assert_graph_fitted(again)
+        assert abs(again["pan"]["x"] - first["pan"]["x"]) < 2
+        assert abs(again["pan"]["y"] - first["pan"]["y"]) < 2
+        assert errors == []
+        browser.close()
+
+
+def test_lower_node_stays_inside_a_branched_graph() -> None:
+    class Start(State):
+        name = "start"
+        transitions = {"left": "left", "right": "right"}
+
+        def detect(self, world):
+            return world["stage"] == "start"
+
+        def act(self, world, ctx):
+            world["stage"] = "left"
+            return Expect("left")
+
+    class Left(State):
+        name = "left"
+        final = True
+
+        def detect(self, world):
+            return world["stage"] == "left"
+
+    class Right(State):
+        name = "right"
+
+        def detect(self, world):
+            return False
+
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        machine = Machine("branch", states=[Start(), Left(), Right()])
+        reporter = DashboardReporter(machine.snapshot(), url=server.url)
+        result = machine.run(
+            {"stage": "start"}, {}, poll=0, on_observe=reporter, on_cycle=reporter
+        )
+        assert isinstance(result, Finished)
+        assert reporter.close(timeout=5)
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(server.url)
+        _wait_for_graph(page, 3)
+        view = _graph_view(page)
+        _assert_graph_fitted(view)
+        xs = {node["id"]: node["x"] for node in view["nodes"]}
+        assert xs["state:start"] < xs["state:left"] - 40
+        assert abs(xs["state:left"] - xs["state:right"]) < 2
+        assert errors == []
+        browser.close()
+
+
+def test_polling_keeps_pan_and_zoom() -> None:
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        report_demo(server)
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(server.url)
+        _wait_for_graph(page, 2)
+        before = _graph_view(page)
+        _assert_graph_fitted(before)
+        box = page.locator("#graph").bounding_box()
+        assert box is not None
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 8)
+        page.mouse.down()
+        page.mouse.move(
+            box["x"] + box["width"] / 2 + 90,
+            box["y"] + 28,
+            steps=8,
+        )
+        page.mouse.up()
+        page.mouse.wheel(0, 120)
+        moved = _graph_view(page)
+        assert abs(moved["pan"]["x"] - before["pan"]["x"]) > 20
+        assert abs(moved["zoom"] - before["zoom"]) > 0.01
+        page.wait_for_timeout(800)
+        after = _graph_view(page)
+        assert abs(after["pan"]["x"] - moved["pan"]["x"]) < 2
+        assert abs(after["pan"]["y"] - moved["pan"]["y"]) < 2
+        assert abs(after["zoom"] - moved["zoom"]) < 0.01
+        assert errors == []
+        browser.close()
+
+
+def test_selecting_another_run_refits_the_graph() -> None:
+    class Done(State):
+        name = "done"
+        label = "Done"
+        final = True
+
+        def detect(self, world):
+            return True
+
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        report_demo(server)
+        lone = Machine("lone", states=[Done()])
+        reporter = DashboardReporter(lone.snapshot(), url=server.url)
+        result = lone.run({}, {}, poll=0, on_observe=reporter, on_cycle=reporter)
+        assert isinstance(result, Finished)
+        assert reporter.close(timeout=5)
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(server.url)
+        page.get_by_role("heading", name="lone").wait_for()
+        _wait_for_graph(page, 1)
+        box = page.locator("#graph").bounding_box()
+        assert box is not None
+        page.mouse.move(box["x"] + 16, box["y"] + 8)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 110, box["y"] + 28, steps=6)
+        page.mouse.up()
+        panned = _graph_view(page)
+        page.get_by_role("button", name="demo sent").click()
+        page.get_by_role("heading", name="demo").wait_for()
+        _wait_for_graph(page, 2)
+        page.wait_for_timeout(400)
+        view = _graph_view(page)
+        _assert_graph_fitted(view)
+        xs = {node["id"]: node["x"] for node in view["nodes"]}
+        assert xs["state:form"] < xs["state:sent"] - 40
+        assert abs(view["pan"]["x"] - panned["pan"]["x"]) > 20
+        assert errors == []
+        browser.close()

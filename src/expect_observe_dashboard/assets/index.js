@@ -15,6 +15,26 @@ const REFRESH_MS = 250;
 const SWITCH_MS = 180;
 const SELECTED_KEY = "expect-observe-dashboard.selected";
 const GRAPH_HEIGHT_KEY = "expect-observe-dashboard.graph-height";
+// Node box in the stylesheet. Content height falls back to these
+// when the renderer has not measured a bounding box yet.
+const NODE_WIDTH = 140;
+const NODE_HEIGHT = 52;
+// Inset so wrapped labels stay inside the node border.
+const LABEL_INSET = 16;
+// Left-to-right column layout, in model pixels.
+const COLUMN_GAP = 240;
+const ROW_GAP = 120;
+// Horizontal slack kept when choosing how many columns fit on a row,
+// so a wrapped row does not sit on the frame edge.
+const LAYOUT_GUTTER = 48;
+// Padding passed to cytoscape fit, in rendered pixels. The frame
+// height includes it so nodes clear the resize grip.
+const FIT_PADDING = 28;
+// Extra rendered pixels so a fractional zoom does not clip a border.
+const FIT_SLACK = 2;
+// Viewport space held back when the user drags the frame taller:
+// header, title, and footer, so the readout stays reachable.
+const GRAPH_DRAG_CHROME = 128;
 
 const state = {
   graph: null,
@@ -24,6 +44,8 @@ const state = {
   runsSig: "",
   cycleSig: "",
   userView: false,
+  heightPinned: false,
+  pendingFit: false,
   fitting: false,
   dragging: false,
   pointerHold: null,
@@ -209,8 +231,9 @@ function graphStyle() {
   const mono = cssVar("--mono");
   return [
     { selector: "node", style: {
-      shape: "round-rectangle", width: 140, height: 52,
-      label: "data(label)", "text-wrap": "wrap", "text-max-width": "124px",
+      shape: "round-rectangle", width: NODE_WIDTH, height: NODE_HEIGHT,
+      label: "data(label)", "text-wrap": "wrap",
+      "text-max-width": (NODE_WIDTH - LABEL_INSET) + "px",
       "text-valign": "center", "font-family": mono, "font-size": "11px",
       color: ink, "background-color": node, "border-color": edge,
       "border-width": 1.5,
@@ -371,13 +394,11 @@ function layoutGraph() {
     columns.get(depth).push(node);
   });
   const depths = [...columns.keys()].sort((a, b) => a - b);
-  const columnGap = 240;
-  const rowGap = 120;
-  const natural = depths.length * columnGap;
-  const available = Math.max(graphEl.clientWidth - 48, columnGap);
+  const natural = depths.length * COLUMN_GAP;
+  const available = Math.max(graphEl.clientWidth - LAYOUT_GUTTER, COLUMN_GAP);
   const perRow = natural <= available / MIN_ZOOM
     ? depths.length
-    : Math.max(1, Math.floor(available / columnGap));
+    : Math.max(1, Math.floor(available / COLUMN_GAP));
   let y = 0;
   for (let start = 0; start < depths.length; start += perRow) {
     const band = depths.slice(start, start + perRow);
@@ -386,12 +407,12 @@ function layoutGraph() {
       const group = columns.get(depth);
       group.forEach((node, row) => {
         node.position({
-          x: column * columnGap,
-          y: y + (row - (group.length - 1) / 2) * rowGap,
+          x: column * COLUMN_GAP,
+          y: y + (row - (group.length - 1) / 2) * ROW_GAP,
         });
       });
     });
-    y += tallest * rowGap;
+    y += tallest * ROW_GAP;
   }
 }
 
@@ -399,7 +420,7 @@ function fitGraph() {
   if (!state.graph || graphEl.hidden) return;
   state.fitting = true;
   state.graph.resize();
-  state.graph.fit(undefined, 28);
+  state.graph.fit(undefined, FIT_PADDING);
   if (state.graph.zoom() > MAX_ZOOM) {
     state.graph.zoom(MAX_ZOOM);
     state.graph.center();
@@ -412,10 +433,55 @@ function fitGraph() {
   state.fitting = false;
 }
 
+function graphContentHeight() {
+  const box = state.graph.elements().boundingBox();
+  const spanH = Number.isFinite(box.h) && box.h > 0 ? box.h : NODE_HEIGHT;
+  const spanW = Number.isFinite(box.w) && box.w > 0 ? box.w : NODE_WIDTH;
+  const available = graphEl.clientWidth - 2 * FIT_PADDING;
+  const widthFit = available > 0 ? available / spanW : MAX_ZOOM;
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, widthFit));
+  return Math.ceil(spanH * zoom + 2 * FIT_PADDING + FIT_SLACK);
+}
+
+function sizeGraphToContent() {
+  if (!state.graph || graphEl.hidden || state.graph.elements().empty()) return;
+  const next = Math.max(graphHeightBounds().min, graphContentHeight());
+  graphFrameEl.style.flex = "0 0 auto";
+  graphFrameEl.style.height = next + "px";
+  state.graph.resize();
+}
+
+function placeGraph() {
+  layoutGraph();
+  if (!state.heightPinned) sizeGraphToContent();
+}
+
+function settleGraph() {
+  if (!state.pendingFit || state.dragging) return;
+  if (!state.graph || graphEl.hidden || state.userView) {
+    state.pendingFit = false;
+    return;
+  }
+  // Resize while the frame height settles emits pan. That is not
+  // a user gesture, so it must not stick as a custom view.
+  state.fitting = true;
+  // The frame height and the page scrollbar affect each other.
+  // The second pass sees the width the first height settled on.
+  placeGraph();
+  placeGraph();
+  state.fitting = false;
+  fitGraph();
+  state.pendingFit = false;
+}
+
 function graphSignature(elements) {
+  // Selected execution plus states and edges. A poll that only
+  // restyles the current node, or updates an edge label, leaves
+  // this unchanged, so pan and zoom stay. A different execution,
+  // or a new state or edge, fits the diagram again.
   return state.selected + "|" + elements.map((item) => {
     const data = item.data;
-    return [data.id, data.source || "", data.target || "", data.label || ""].join(":");
+    return [data.id, data.source || "", data.target || ""].join(":");
   }).join("|");
 }
 
@@ -453,6 +519,7 @@ function clearGraph() {
   if (state.graph) state.graph.destroy();
   state.graph = null;
   state.graphSig = "";
+  state.pendingFit = false;
   state.dragging = false;
   graphEl.hidden = true;
   graphFrameEl.hidden = true;
@@ -488,9 +555,13 @@ function renderGraph(detail, envelope) {
     state.graph.zoom(zoom);
     state.graph.pan(pan);
     state.fitting = false;
+    state.pendingFit = false;
   } else {
     state.userView = false;
-    fitGraph();
+    // Fitted by settleGraph() after the cycle section is in the
+    // document. Fitting here would use the frame from before that
+    // section takes its height, which leaves nodes on the bottom edge.
+    state.pendingFit = true;
   }
   state.graphSig = signature;
   applyHover();
@@ -800,6 +871,7 @@ async function loadSelectedRun() {
   const before = switching ? captureSwitch() : null;
   renderGraph(detail, envelope);
   renderCycle(detail, envelope);
+  settleGraph();
   state.sizedRun = runId;
   if (before) smoothSwitch(before);
 }
@@ -892,6 +964,7 @@ function showSelection() {
   const envelope = currentEnvelope(state.detail);
   renderGraph(state.detail, envelope);
   renderCycle(state.detail, envelope);
+  settleGraph();
 }
 
 function releaseHold() {
@@ -904,7 +977,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
 });
 function graphHeightBounds() {
   const min = parseFloat(getComputedStyle(graphFrameEl).minHeight) || 0;
-  const max = Math.max(min, window.innerHeight - 128);
+  const max = Math.max(min, window.innerHeight - GRAPH_DRAG_CHROME);
   return { min, max };
 }
 
@@ -918,10 +991,12 @@ function setGraphHeight(height, persist) {
   graphFrameEl.style.flex = "0 0 auto";
   graphFrameEl.style.height = next + "px";
   if (persist) {
+    state.heightPinned = true;
     try {
       localStorage.setItem(GRAPH_HEIGHT_KEY, String(Math.round(next)));
     } catch (error) {
-      return next;
+      // The dragged height still applies for this page when storage
+      // is blocked. A later reload falls back to the diagram height.
     }
   }
   if (state.graph && !graphEl.hidden) {
@@ -940,12 +1015,18 @@ function applyStoredGraphHeight() {
     stored = null;
   }
   const height = Number(stored);
-  if (Number.isFinite(height) && height > 0) setGraphHeight(height, false);
+  if (Number.isFinite(height) && height > 0) {
+    state.heightPinned = true;
+    setGraphHeight(height, false);
+  }
 }
 
 function startGraphResize(event) {
   if (event.button !== undefined && event.button !== 0) return;
   event.preventDefault();
+  // Pin immediately so a poll during the drag cannot snap the frame
+  // back to the diagram height.
+  state.heightPinned = true;
   const startY = event.clientY;
   const startH = graphFrameEl.getBoundingClientRect().height;
   try {
@@ -968,8 +1049,10 @@ function startGraphResize(event) {
 }
 
 window.addEventListener("resize", () => {
-  if (graphFrameEl.style.height) {
+  if (state.heightPinned && graphFrameEl.style.height) {
     setGraphHeight(graphFrameEl.getBoundingClientRect().height, false);
+  } else if (state.graph && !graphEl.hidden && !state.dragging) {
+    sizeGraphToContent();
   }
   fitGraph();
   equalizeObservations();

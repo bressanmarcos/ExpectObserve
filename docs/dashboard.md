@@ -207,13 +207,18 @@ configured near-miss sensitivity.
   reported. The page places states in columns by depth, left to
   right, so the first view has separated nodes and edges. A graph
   that would not fit at a readable size wraps onto the next row.
-  Small graphs stay at their designed size. If the graph still
-  does not fit, the page keeps a readable zoom and centers the
-  current state; drag the canvas to see the rest. A zoom or pan
-  you set stays until the graph itself changes. Nodes can be
+  Small graphs stay at their designed size. The frame opens at the
+  height of the diagram, with a margin around the nodes. The
+  diagram is fitted and centered on the first paint, and again
+  when the selected execution changes or when states or edges are
+  added or removed. If the graph still does not fit, the page
+  keeps a readable zoom and centers the current state; drag the
+  canvas to see the rest. A zoom or pan you set stays across
+  later observations that do not change that shape. Nodes can be
   dragged, and a moved node stays where you leave it until the
   graph itself changes. The bottom edge of the graph resizes its
-  height. The legend names each mark. A plain
+  height, and that height stays until you change it. The legend
+  names each mark. A plain
   state keeps a solid border. The current state is green, the
   previous state is blue, and both take a light fill of that
   color. A final state keeps a double border, including when it

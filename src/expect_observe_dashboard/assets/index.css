@@ -162,10 +162,12 @@ aside h2 {
 
 .dot.active { background: var(--ok); }
 
+/* One row of nodes plus the fit margin. JS reads this min-height as
+   the resize floor. The used height comes from the diagram. */
 #graph-frame {
   position: relative;
-  flex: 1 1 24rem;
-  min-height: 24rem;
+  flex: 0 0 auto;
+  min-height: 8rem;
   display: flex;
   flex-direction: column;
 }
@@ -463,7 +465,6 @@ a { color: var(--copper); }
   aside, section { padding: 0.5rem 0.8rem; }
   section { gap: 0.45rem; }
   h3 { margin: 0.55rem 0 0.32rem; }
-  #graph-frame { min-height: 18rem; flex-basis: 18rem; }
 }
 
 @media (max-width: 760px) {
