@@ -8,30 +8,93 @@ and the selected cycle with its evidence grouped by state.
 Several machines can report to one server, from one process or
 many.
 
-It lives in its own distribution, `expect-observe-dashboard`,
-with its code in `src/expect_observe_dashboard/` beside the core
-package, so installing the core alone carries no page files and
-no vendored graph library.
+It lives in its own distribution, `expect-observe-dashboard`.
+`pip install expect-observe` does not include it, so the core
+install carries no page files and no vendored graph library.
+Install the extra, or install the dashboard package itself.
+Both commands install the same distribution:
+
+```bash
+pip install "expect-observe[dashboard]"
+pip install expect-observe-dashboard
+```
+
 The Python code is standard library only like the core. The page
 is plain files with their own extensions, `assets/index.html`,
 `assets/index.css`, and `assets/index.js`, served by the dashboard
 server. Its graph uses
 [Cytoscape.js](https://js.cytoscape.org/) 3.35.1, vendored as
 `assets/cytoscape.min.js` with its MIT license beside it, so the
-page works offline and loads nothing from a CDN. Install the
-distribution itself, or the core extra that depends on it:
+page works offline and loads nothing from a CDN.
+
+## Watch from run()
+
+Pass `dashboard` to `run()` or `resume()`. `True` starts a local
+page on `http://127.0.0.1:8765`, prints that URL once, and does
+not open a browser. If that port is already taken, the run raises
+`DashboardPortInUse` and does not start. It does not pick another
+port. `dashboard=0`, or a URL whose port is `0`, is the request
+that takes any free port. A URL reports to a dashboard that is
+already running:
 
 ```bash
-pip install expect-observe-dashboard
-# or: pip install "expect-observe[dashboard]"
 python -m expect_observe_dashboard
 ```
 
-The server listens on `http://127.0.0.1:8765`. Localhost is the
+That command listens on `http://127.0.0.1:8765`. Localhost is the
 default on purpose: state and check names come from the watched
 application. `--host` and `--port` move it when you mean to.
+Several runs, in one process or many, can pass that same URL.
+The server separates them by `run_id`.
 
-## Report a machine
+Leave `dashboard` out, or pass `False`, and watching stays off.
+The core does not import the dashboard package, and a run with
+the argument missing pays nothing for it. If the extra is not
+installed, `DashboardNotInstalled` names the install command and
+the run does not start.
+
+The declared snapshot is sent automatically. `on_observe` and
+`on_cycle`, when you pass them, still run: yours is called, then
+the dashboard, and if either raises the other still runs. The
+first exception is raised again. `run_id` is generated the first
+time watching is on and stored on the machine. `resume()` reuses
+it, so a handoff and its continuation are one execution on the
+page. Each call builds its own reporter and closes that reporter
+when the call ends, including when the call raises, after a short
+flush. The page stays up. Only that call's queue closes.
+
+The example uses `dashboard=0` so it takes a free port:
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class Form(State):
+    name = "form"
+    transitions = {"sent": "submit"}
+
+    def detect(self, world):
+        return world["stage"] == "form"
+
+    def act(self, world, ctx):
+        world["stage"] = "sent"
+        return Expect("sent")
+
+
+class Sent(State):
+    name = "sent"
+    final = True
+
+    def detect(self, world):
+        return world["stage"] == "sent"
+
+
+machine = Machine("demo", states=[Form(), Sent()])
+result = machine.run({"stage": "form"}, ctx={}, poll=0, dashboard=0)
+print(result.state)
+```
+
+## Owning the reporter
 
 A reporter is an `on_observe` and `on_cycle` callback. It only
 enqueues and returns. `on_observe` runs after the state is decided
@@ -41,16 +104,17 @@ the finished cycle: outcome, detector times, and errors. A
 separate thread posts batches, so a slow or missing dashboard
 never takes time from the machine and never raises into its run.
 A full queue drops the oldest record and counts the drop, shown
-on the page.
+on the page. `dashboard=` on `run()` builds this reporter for
+you. Use it yourself when you want to own the queue.
 
 The reporter never receives the machine. It receives the declared
 shape as data, `machine.snapshot()`: a frozen, serializable
 `MachineSnapshot` with states, declared transitions and labels,
 priorities, final and handoff marks, and the near-miss
 sensitivity, sent with the first batch so the page can draw
-states and edges never visited. The core knows nothing of the
-dashboard, and the dashboard knows no machine: cycles and a
-snapshot are the whole coupling.
+states and edges never visited. The dashboard package knows no
+machine. Cycles and a snapshot are the whole coupling, and
+`run(dashboard=...)` is what takes the snapshot and passes it in.
 
 ```python
 import json
@@ -107,6 +171,9 @@ instead of holding the process. One reporter is one execution.
 Reuse it across `resume()` stretches of the same job and the
 execution stays whole, ordered by the reporter's own sequence
 even though cycle numbers restart. A new job gets a new reporter.
+`dashboard=` does that close for you at the end of each call, and
+passes the same `run_id` plus the next sequence into the reporter
+`resume()` creates, so the page still shows one execution.
 
 On `AsyncMachine`, `AsyncDashboardReporter` is the twin: the async
 callbacks enqueue and return, a separate task posts, and

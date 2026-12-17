@@ -91,6 +91,15 @@ paused, and anomaly cycles alike. What to do with it, such as
 writing a journal, belongs to the caller; the library opens no
 file, and without a callback nothing is timed or built.
 
+``dashboard=True`` on ``run()`` or ``resume()`` watches the job
+on a local page. The dashboard is a separate install,
+``pip install "expect-observe[dashboard]"``. Without the
+argument, or with ``False``, that package is not imported.
+``dashboard=0`` takes any free port. A URL reports to a
+dashboard that is already running. Several executions may
+report to the same host. The page separates them by
+``run_id``.
+
 A machine runs a finite task by default, ending at a final state or
 ``Done``. With ``perpetual=True`` it needs no final state: it keeps
 observing and acting, resting in a state with ``Stay`` or ``None`` when there is
@@ -104,6 +113,8 @@ import logging
 from expect_observe.async_machine import AsyncMachine
 from expect_observe.errors import (
     Anomaly,
+    DashboardNotInstalled,
+    DashboardPortInUse,
     MachineAlreadyRan,
     NoActiveRun,
     ResumeNotAllowed,
@@ -139,6 +150,8 @@ __all__ = [
     "AsyncMachine",
     "AsyncState",
     "Cycle",
+    "DashboardNotInstalled",
+    "DashboardPortInUse",
     "Detection",
     "Done",
     "Evidence",

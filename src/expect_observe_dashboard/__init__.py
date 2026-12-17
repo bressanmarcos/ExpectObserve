@@ -1,7 +1,8 @@
 """Watch ExpectObserve machines run, from a local web page.
 
-The core library stays dependency-free and knows nothing of this
-package, and this package knows no machine. A reporter consumes
+The core library stays dependency-free. It imports this package
+only when ``run()`` or ``resume()`` is called with ``dashboard``
+set, and this package knows no machine. A reporter consumes
 the ``on_observe`` and ``on_cycle`` callbacks, enqueues each
 observation as soon as the state is decided and replaces that
 turn when the cycle finishes, and posts batches from a separate
@@ -13,6 +14,12 @@ observation reaches. The server keeps executions in memory,
 derives dynamic edges from the observed flow, and serves one
 page: execution list, graph with the latest observed state lit,
 and the current state with its evidence.
+
+The usual way is the ``dashboard`` argument of ``run()`` and
+``resume()``. ``dashboard=True`` starts this server on its default
+port and prints the URL once. A URL reports to a server that is
+already running. The reporter below is the same wiring when the
+caller wants to own the queue.
 
 Run the server with ``python -m expect_observe_dashboard``, then
 report a machine::

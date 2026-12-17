@@ -2,7 +2,11 @@
 
 import argparse
 
-from expect_observe_dashboard.server import serve
+from expect_observe_dashboard.server import (
+    DEFAULT_DASHBOARD_HOST,
+    DEFAULT_DASHBOARD_PORT,
+    serve,
+)
 
 
 def main() -> None:
@@ -13,14 +17,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--host",
-        default="127.0.0.1",
-        help="interface to listen on (default: 127.0.0.1)",
+        default=DEFAULT_DASHBOARD_HOST,
+        help=f"interface to listen on (default: {DEFAULT_DASHBOARD_HOST})",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=8765,
-        help="port to listen on (default: 8765)",
+        default=DEFAULT_DASHBOARD_PORT,
+        help=f"port to listen on (default: {DEFAULT_DASHBOARD_PORT})",
     )
     args = parser.parse_args()
     serve(args.host, args.port)

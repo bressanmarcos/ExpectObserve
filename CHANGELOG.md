@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `dashboard` on `run()` and `resume()`, for `Machine` and
+  `AsyncMachine`. `True` starts a local dashboard on the default
+  port, prints the URL once, and does not open a browser. If that
+  port is taken, `DashboardPortInUse` is raised and the run does
+  not start. `0`, or a URL whose port is `0`, takes any free port.
+  A URL reports to a dashboard that is already running. Several
+  executions can share it, and the server separates them by
+  `run_id`. Omitted or `False`, watching stays off and the
+  dashboard package is not imported. The extra is a separate
+  install, `pip install "expect-observe[dashboard]"`; if it is
+  missing, `DashboardNotInstalled` is raised and the run does not
+  start. The snapshot is sent automatically. Caller `on_observe`
+  and `on_cycle` callbacks still run: both are called, and the
+  first exception is raised again. `run_id` is generated on the
+  first watched call, stored on the machine, and reused by
+  `resume()`. Each call builds its own reporter and closes it
+  when the call ends, including an anomaly, after a short flush.
+  The shared dashboard stays up.
 - `machine.snapshot()`: the declared shape as a frozen,
   serializable `MachineSnapshot` of `StateSnapshot` and
   `TransitionSnapshot` values, states with name, label, checks,

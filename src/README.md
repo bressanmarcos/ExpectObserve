@@ -29,14 +29,30 @@ Distribution: `expect-observe-dashboard`. Import package:
 
 ## Run
 
+The usual way is the `dashboard` argument of `run()` and
+`resume()`. The dashboard is not in the core install. After the
+extra above is installed:
+
+```python
+machine.run(world, ctx, dashboard=True)
+```
+
+`True` starts a local page on `http://127.0.0.1:8765`, prints
+that URL once, and does not open a browser. If that port is
+taken, the run fails instead of picking another port. `0` takes
+any free port. A URL reports to a dashboard already running.
+Several runs can share one page. They are separated by `run_id`.
+
+You can also start the server yourself and own the reporter:
+
 ```bash
 python -m expect_observe_dashboard
 ```
 
-The server listens on `http://127.0.0.1:8765`. Report a machine
-with the reporter as both `on_observe` and `on_cycle`. The
-observation is enqueued as soon as the state is decided, before
-`act()` runs, and the finished cycle replaces that same turn:
+The server listens on `http://127.0.0.1:8765`. Pass the reporter
+as both `on_observe` and `on_cycle`. The observation is enqueued
+as soon as the state is decided, before `act()` runs, and the
+finished cycle replaces that same turn:
 
 ```python
 from expect_observe_dashboard import DashboardReporter

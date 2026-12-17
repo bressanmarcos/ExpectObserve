@@ -18,6 +18,22 @@ from expect_observe_dashboard.store import DashboardStore
 _MAX_BODY = 5_000_000
 """Largest accepted batch body, in bytes."""
 
+DEFAULT_DASHBOARD_HOST = "127.0.0.1"
+"""Interface the local dashboard binds unless a URL names another."""
+
+DEFAULT_DASHBOARD_PORT = 8765
+"""Default dashboard port.
+
+``dashboard=True`` uses this port and fails if it is taken. Only an
+explicit ``0`` picks a free port instead.
+"""
+
+DEFAULT_DASHBOARD_URL = f"http://{DEFAULT_DASHBOARD_HOST}:{DEFAULT_DASHBOARD_PORT}"
+"""URL of the default local dashboard."""
+
+DASHBOARD_ANNOUNCEMENT = "ExpectObserve dashboard at {url}"
+"""Printed once when a local dashboard starts. No browser is opened."""
+
 _ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/assets/index.css": ("index.css", "text/css; charset=utf-8"),
@@ -153,8 +169,8 @@ class DashboardServer:
 
     def __init__(
         self,
-        host: str = "127.0.0.1",
-        port: int = 8765,
+        host: str = DEFAULT_DASHBOARD_HOST,
+        port: int = DEFAULT_DASHBOARD_PORT,
         *,
         store: RunStore | None = None,
     ) -> None:
@@ -207,7 +223,10 @@ class DashboardServer:
         self.stop()
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+def serve(
+    host: str = DEFAULT_DASHBOARD_HOST,
+    port: int = DEFAULT_DASHBOARD_PORT,
+) -> None:
     """Run the dashboard in the calling thread until interrupted.
 
     Args:
@@ -215,5 +234,5 @@ def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
         port: Port to listen on.
     """
     server = DashboardServer(host, port)
-    print(f"ExpectObserve dashboard at {server.url}")
+    print(DASHBOARD_ANNOUNCEMENT.format(url=server.url), flush=True)
     server.serve_forever()

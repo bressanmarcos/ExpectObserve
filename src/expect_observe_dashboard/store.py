@@ -100,6 +100,11 @@ class DashboardStore:
                     accepted += 1
             if payload.get("closed") is True:
                 run.closed = True
+            elif cycles:
+                # A later batch for this run_id continues the job,
+                # for example resume() after a handoff pause. The
+                # previous reporter closed only its own queue.
+                run.closed = False
             run.updated_at = time.time()
             return accepted
 

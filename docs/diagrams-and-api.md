@@ -66,7 +66,7 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None)` | Run one job. Returns `Finished` or `Paused`. |
+| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None, dashboard=None)` | Run one job. Returns `Finished` or `Paused`. `dashboard=True` watches it on the local page. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
@@ -77,7 +77,9 @@ each `transitions` value labels its edge.
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
-`near_miss_max_missing`, `states`, `observed`, `evidence`. `Mode` is `"lenient"` or
+`near_miss_max_missing`, `states`, `observed`, `evidence`,
+`run_id`. `run_id` is `None` until a call passes `dashboard`, then
+it stays for the job, including `resume()`. `Mode` is `"lenient"` or
 `"strict"`.
 
 ## Results and failures
@@ -116,6 +118,13 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `DashboardNotInstalled`: `dashboard` was set and the extra is
+  not installed. The run does not start. Install with
+  `pip install "expect-observe[dashboard]"`.
+- `DashboardPortInUse`: `dashboard` asked for a local port that
+  is already taken. The run does not start. The default port is
+  not replaced with another one. Pass `0`, or a URL whose port
+  is `0`, to take any free port.
 - `MachineSnapshot`, `StateSnapshot`, `TransitionSnapshot`: the
   declared shape as frozen serializable data from
   `machine.snapshot()`, for tests, diagrams, auditors, and

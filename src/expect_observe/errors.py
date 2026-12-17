@@ -2,6 +2,10 @@
 
 from expect_observe.types import NearMiss
 
+# Quoted by DashboardNotInstalled. The core install does not include
+# the dashboard; this is the command that adds it.
+DASHBOARD_INSTALL_COMMAND = 'pip install "expect-observe[dashboard]"'
+
 
 class Anomaly(Exception):
     """Observation or execution could not close deterministically.
@@ -61,6 +65,35 @@ class NoActiveRun(RuntimeError):
     that job. Outside it there is no current state, previous state,
     or cycle to report, so the call refuses instead of inventing
     one.
+    """
+
+
+class DashboardNotInstalled(RuntimeError):
+    """The dashboard extra is not installed, so the run did not start.
+
+    ``dashboard`` on ``run()`` or ``resume()`` needs the separate
+    ``expect-observe-dashboard`` distribution. The core install does
+    not include it. Install the extra, then run again.
+    """
+
+    def __init__(self, message: str | None = None) -> None:
+        """Create the error, quoting the install command by default."""
+        super().__init__(
+            message
+            or (
+                "the dashboard extra is not installed, so the run did not "
+                f"start. Install it with: {DASHBOARD_INSTALL_COMMAND}"
+            )
+        )
+
+
+class DashboardPortInUse(RuntimeError):
+    """The local dashboard port is already taken, so the run did not start.
+
+    ``dashboard=True`` listens on the default port and does not pick
+    another. Free that port, pass ``0`` or a URL whose port is ``0``
+    to take any free port, or pass the URL of a dashboard that is
+    already running.
     """
 
 

@@ -16,7 +16,14 @@ from urllib.parse import quote
 from expect_observe import Cycle, MachineSnapshot, Observation
 from expect_observe_dashboard.queue import ReportQueue
 from expect_observe_dashboard.records import cycle_record, observation_record
+from expect_observe_dashboard.server import DEFAULT_DASHBOARD_URL
 from expect_observe_dashboard.transport import BatchSender, checked_url, post_json
+
+DASHBOARD_FLUSH_TIMEOUT = 2.0
+"""Seconds ``close`` waits for the last batch.
+
+Short on purpose: a dashboard that is down must not hold the run.
+"""
 
 
 def _checked_snapshot(snapshot: MachineSnapshot | None) -> MachineSnapshot | None:
@@ -45,11 +52,12 @@ class _Reporter:
         self,
         snapshot: MachineSnapshot | None = None,
         *,
-        url: str = "http://127.0.0.1:8765",
+        url: str = DEFAULT_DASHBOARD_URL,
         run_id: str | None = None,
+        seq: int = 0,
         queue_size: int = 1000,
         batch_size: int = 50,
-        timeout: float = 2.0,
+        timeout: float = DASHBOARD_FLUSH_TIMEOUT,
         sender: BatchSender | None = None,
     ) -> None:
         """Bind one execution to one dashboard URL.
@@ -59,8 +67,12 @@ class _Reporter:
                 or ``None`` to report observations and cycles only.
             url: Base URL of the dashboard server.
             run_id: Identity of this job on the dashboard. Generated
-                when omitted. Reuse the reporter, and therefore the
-                identity, across ``resume()`` stretches of one job.
+                when omitted. Reuse the identity across ``resume()``
+                stretches of one job, on this reporter or the next.
+            seq: Last sequence already reported for ``run_id``. The
+                next record continues after it. A new reporter for a
+                resumed job passes the previous reporter's sequence
+                so the dashboard keeps one ordered execution.
             queue_size: Most records held waiting to be posted. When
                 the queue is full the oldest record is dropped and
                 counted in :attr:`dropped`.
@@ -82,6 +94,7 @@ class _Reporter:
         self._queue = ReportQueue(
             _checked_snapshot(snapshot),
             run_id=run_id,
+            seq=seq,
             queue_size=queue_size,
             batch_size=batch_size,
         )
@@ -90,6 +103,11 @@ class _Reporter:
     def run_id(self) -> str:
         """Identity of this job on the dashboard."""
         return self._queue.run_id
+
+    @property
+    def seq(self) -> int:
+        """Last sequence number assigned to a record of this job."""
+        return self._queue.seq
 
     @property
     def dropped(self) -> int:
@@ -143,22 +161,25 @@ class DashboardReporter(_Reporter):
         self,
         snapshot: MachineSnapshot | None = None,
         *,
-        url: str = "http://127.0.0.1:8765",
+        url: str = DEFAULT_DASHBOARD_URL,
         run_id: str | None = None,
+        seq: int = 0,
         queue_size: int = 1000,
         batch_size: int = 50,
-        timeout: float = 2.0,
+        timeout: float = DASHBOARD_FLUSH_TIMEOUT,
         sender: BatchSender | None = None,
     ) -> None:
         """Create the reporter and start its posting thread.
 
         Arguments are the declared snapshot, the dashboard URL, and
-        the queue bounds. The machine itself is not accepted.
+        the queue bounds. ``seq`` continues a job a previous reporter
+        already started. The machine itself is not accepted.
         """
         super().__init__(
             snapshot,
             url=url,
             run_id=run_id,
+            seq=seq,
             queue_size=queue_size,
             batch_size=batch_size,
             timeout=timeout,
@@ -191,7 +212,7 @@ class DashboardReporter(_Reporter):
         with self._wake:
             self._wake.notify()
 
-    def flush(self, timeout: float = 2.0) -> bool:
+    def flush(self, timeout: float = DASHBOARD_FLUSH_TIMEOUT) -> bool:
         """Wait until queued records are posted or ``timeout`` passes.
 
         Returns:
@@ -204,7 +225,7 @@ class DashboardReporter(_Reporter):
             time.sleep(0.005)
         return True
 
-    def close(self, timeout: float = 2.0) -> bool:
+    def close(self, timeout: float = DASHBOARD_FLUSH_TIMEOUT) -> bool:
         """Mark the execution ended and flush, bounded by ``timeout``.
 
         Returns:
@@ -281,7 +302,7 @@ class AsyncDashboardReporter(_Reporter):
         if self._wake_event is not None:
             self._wake_event.set()
 
-    async def flush(self, timeout: float = 2.0) -> bool:
+    async def flush(self, timeout: float = DASHBOARD_FLUSH_TIMEOUT) -> bool:
         """Wait until queued records are posted or ``timeout`` passes.
 
         Returns:
@@ -294,7 +315,7 @@ class AsyncDashboardReporter(_Reporter):
             await asyncio.sleep(0.005)
         return True
 
-    async def close(self, timeout: float = 2.0) -> bool:
+    async def close(self, timeout: float = DASHBOARD_FLUSH_TIMEOUT) -> bool:
         """Mark the execution ended and flush, bounded by ``timeout``.
 
         Returns:

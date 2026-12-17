@@ -28,8 +28,17 @@ class ReportQueue:
         run_id: str | None,
         queue_size: int,
         batch_size: int,
+        seq: int = 0,
     ) -> None:
-        """Create an empty queue for one execution."""
+        """Create an empty queue for one execution.
+
+        ``seq`` is the last sequence already reported for this
+        ``run_id``. Zero starts a new execution. A resumed job
+        passes the previous queue's sequence so the next record
+        is the next number, not another 1.
+        """
+        if seq < 0:
+            raise ValueError("seq must be zero or positive")
         self.run_id = run_id or uuid.uuid4().hex
         self._queue_size = queue_size
         self._batch_size = batch_size
@@ -39,7 +48,7 @@ class ReportQueue:
         )
         self._queue: deque[tuple[int, float, Record]] = deque()
         self._lock = threading.RLock()
-        self._seq = 0
+        self._seq = seq
         self._open_seq: int | None = None
         self._dropped = 0
         self._sent = 0
@@ -53,6 +62,12 @@ class ReportQueue:
     def lock(self) -> threading.RLock:
         """Lock shared with the worker that waits for records."""
         return self._lock
+
+    @property
+    def seq(self) -> int:
+        """Last sequence number assigned. The next record adds one."""
+        with self._lock:
+            return self._seq
 
     @property
     def dropped(self) -> int:

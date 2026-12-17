@@ -233,6 +233,54 @@ def test_async_reporter_posts_without_blocking() -> None:
     asyncio.run(main())
 
 
+def test_reporter_sequence_continues_for_the_same_run() -> None:
+    with DashboardServer(port=0) as server:
+        first = DashboardReporter(url=server.url, run_id="same", seq=0)
+        first.on_cycle(make_cycle())
+        assert first.close(timeout=5)
+        assert first.seq == 1
+        second = DashboardReporter(url=server.url, run_id="same", seq=first.seq)
+        second.on_cycle(make_cycle(observed="sent", outcome=None))
+        assert second.close(timeout=5)
+        detail = get_json(f"{server.url}/api/runs/same")
+        assert [cycle["seq"] for cycle in detail["cycles"]] == [1, 2]
+        assert [cycle["cycle"]["observed"] for cycle in detail["cycles"]] == [
+            "form",
+            "sent",
+        ]
+
+
+def test_later_batch_for_same_run_appends_and_reopens() -> None:
+    store = DashboardStore()
+
+    def payload(seq: int, observed: str, closed: bool) -> dict[str, Any]:
+        return {
+            "machine": "demo",
+            "cycles": [
+                {
+                    "seq": seq,
+                    "cycle": {"observed": observed, "outcome": None},
+                }
+            ],
+            "closed": closed,
+        }
+
+    store.ingest("r1", payload(1, "form", True))
+    closed = store.detail("r1")
+    assert closed is not None
+    assert closed["closed"] is True
+    store.ingest("r1", payload(2, "sent", False))
+    detail = store.detail("r1")
+    assert detail is not None
+    assert detail["closed"] is False
+    assert [cycle["seq"] for cycle in detail["cycles"]] == [1, 2]
+    store.ingest("r1", {"machine": "demo", "cycles": [], "closed": True})
+    ended = store.detail("r1")
+    assert ended is not None
+    assert ended["closed"] is True
+    assert ended["cycle_count"] == 2
+
+
 def test_server_health_and_unknown_run() -> None:
     with DashboardServer(port=0) as server:
         assert get_json(f"{server.url}/healthz") == {"ok": True}
