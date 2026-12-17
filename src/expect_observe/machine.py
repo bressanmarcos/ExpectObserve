@@ -785,7 +785,7 @@ class Machine(_MachineBase):
         try:
             run = self._core.begin_run(poll, max_cycles)
             if url is not None:
-                from expect_observe.dashboard import open_sync_dashboard
+                from expect_observe.watch import open_sync_dashboard
 
                 bound = open_sync_dashboard(self, url, on_observe, on_cycle)
             return self._execute(
@@ -898,7 +898,7 @@ class Machine(_MachineBase):
         try:
             run = self._core.begin_resume(poll, max_cycles)
             if url is not None:
-                from expect_observe.dashboard import open_sync_dashboard
+                from expect_observe.watch import open_sync_dashboard
 
                 bound = open_sync_dashboard(self, url, on_observe, on_cycle)
             return self._execute(
@@ -1041,6 +1041,6 @@ def _dashboard_url(dashboard: bool | int | str | None) -> str | None:
     """
     if dashboard is None or dashboard is False:
         return None
-    from expect_observe.dashboard import prepare_dashboard
+    from expect_observe.watch import prepare_dashboard
 
     return prepare_dashboard(dashboard)

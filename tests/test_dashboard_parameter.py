@@ -22,8 +22,8 @@ from expect_observe import (
     Paused,
     State,
 )
-from expect_observe.dashboard import _compose_async, _compose_sync
 from expect_observe.errors import DASHBOARD_INSTALL_COMMAND
+from expect_observe.watch import _compose_async, _compose_sync
 from expect_observe_dashboard import DashboardServer
 from expect_observe_dashboard.server import (
     DASHBOARD_ANNOUNCEMENT,
@@ -597,7 +597,7 @@ import urllib.parse
 import urllib.request
 
 from expect_observe import Expect, Machine, State
-from expect_observe import dashboard as wiring
+from expect_observe import watch as wiring
 from expect_observe_dashboard.server import (
     DEFAULT_DASHBOARD_HOST,
     DEFAULT_DASHBOARD_PORT,
@@ -658,7 +658,7 @@ import json
 import urllib.request
 
 from expect_observe import Expect, Machine, State
-from expect_observe import dashboard as wiring
+from expect_observe import watch as wiring
 from expect_observe_dashboard.server import (
     DEFAULT_DASHBOARD_HOST,
     DEFAULT_DASHBOARD_PORT,

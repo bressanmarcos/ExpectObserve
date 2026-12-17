@@ -1,9 +1,10 @@
 """Wire ``dashboard`` on ``run()`` and ``resume()`` to the extra.
 
-This module is imported only when a call passes ``dashboard``.
-The dashboard package itself is imported only inside
-:func:`prepare_dashboard`, so a run that leaves the argument off
-never loads it. The extra, when missing, becomes
+The module is named ``watch`` so the core wheel does not carry a
+path containing ``dashboard``. It is imported only when a call
+passes ``dashboard``. The dashboard package itself is imported
+only inside :func:`prepare_dashboard`, so a run that leaves the
+argument off never loads it. The extra, when missing, becomes
 :class:`DashboardNotInstalled` and the run does not start.
 """
 

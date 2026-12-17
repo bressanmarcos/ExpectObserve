@@ -403,7 +403,7 @@ class AsyncMachine(_MachineBase):
         try:
             run = self._core.begin_run(poll, max_cycles)
             if url is not None:
-                from expect_observe.dashboard import open_async_dashboard
+                from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url, on_observe, on_cycle)
             return await self._execute(
@@ -496,7 +496,7 @@ class AsyncMachine(_MachineBase):
         try:
             run = self._core.begin_resume(poll, max_cycles)
             if url is not None:
-                from expect_observe.dashboard import open_async_dashboard
+                from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url, on_observe, on_cycle)
             return await self._execute(
