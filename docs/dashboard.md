@@ -53,10 +53,9 @@ the argument missing pays nothing for it. If the extra is not
 installed, `DashboardNotInstalled` names the install command and
 the run does not start.
 
-The declared snapshot is sent automatically. `on_observe` and
-`on_cycle`, when you pass them, still run: yours is called, then
-the dashboard, and if either raises the other still runs. The
-first exception is raised again. `run_id` is generated the first
+The declared snapshot is sent automatically. User observers and
+dashboard observers are both registered on the machine; each topic
+runs in registration order. `run_id` is generated the first
 time watching is on and stored on the machine. `resume()` reuses
 it, so a handoff and its continuation are one execution on the
 page. Each call builds its own reporter and closes that reporter
@@ -96,7 +95,7 @@ print(result.state)
 
 ## Owning the reporter
 
-A reporter is an `on_observe` and `on_cycle` callback. It only
+A reporter is an observation and cycle observer pair. It only
 enqueues and returns. `on_observe` runs after the state is decided
 and before `act()`, so the page can light that state while the
 cycle is still open. `on_cycle` then replaces the same turn with
@@ -147,12 +146,12 @@ class Sent(State):
 server = DashboardServer(port=0).start()
 machine = Machine("demo", states=[Form(), Sent()])
 reporter = DashboardReporter(machine.snapshot(), url=server.url)
+machine.on_observe(reporter.on_observe)
+machine.on_cycle(reporter.on_cycle)
 result = machine.run(
     {"stage": "form"},
     ctx={},
     poll=0,
-    on_observe=reporter,
-    on_cycle=reporter,
 )
 reporter.close()
 with urllib.request.urlopen(f"{server.url}/api/runs") as response:
@@ -175,10 +174,11 @@ even though cycle numbers restart. A new job gets a new reporter.
 passes the same `run_id` plus the next sequence into the reporter
 `resume()` creates, so the page still shows one execution.
 
-On `AsyncMachine`, `AsyncDashboardReporter` is the twin: the async
-callbacks enqueue and return, a separate task posts, and
+On `AsyncMachine`, `AsyncDashboardReporter` is the twin: register
+its async methods with `on_observe` and `on_cycle`, a separate task
+posts, and
 `await reporter.close()` flushes. It takes the same snapshot and
-the same `url`, and the same `on_observe` plus `on_cycle` pair.
+the same `url`.
 
 The snapshot is optional. `DashboardReporter(url=server.url)`, or no
 argument for the default local server, reports observations and

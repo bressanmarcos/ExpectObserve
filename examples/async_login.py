@@ -1,10 +1,8 @@
 """Async login flow: same definition, coroutine detectors and actions.
 
 The async twin of the login example, for worlds whose API is async.
-The ``awaiting_code`` handoff is resolved inside the run by an async
-``on_handoff`` callback: the machine declares the pause and its need,
-the caller decides the channel and the wait. All values here are
-placeholders.
+The ``awaiting_code`` handoff returns ``Paused``; the caller supplies
+the code and resumes the same machine. All values here are placeholders.
 """
 
 from __future__ import annotations
@@ -21,13 +19,11 @@ async def main() -> None:
     page = FakeAsyncPage()
     ctx: dict[str, Any] = {"code": None}
 
-    async def collect_code(paused: Paused) -> bool:
-        """Stand in for asking the human through any channel."""
+    paused = await machine.run(page, ctx, poll=0)
+    if isinstance(paused, Paused):
         print("paused:", paused.state, "needs", paused.need)
-        ctx["code"] = "000000"
-        return True
-
-    result = await machine.run(page, ctx, poll=0, on_handoff=collect_code)
+    ctx["code"] = "000000"
+    result = await machine.resume(page, ctx, poll=0)
     print(result.state)
 
 

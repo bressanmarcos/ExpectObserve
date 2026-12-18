@@ -217,9 +217,9 @@ it stays pure and testable in isolation.
 
 ## Watch the observed state
 
-`on_observe` is for a watcher that should not wait for the cycle
-to finish: pass a callback to `run()` or `resume()` and every
-observation reports one frozen `Observation` after the evidence
+`machine.on_observe(observer)` registers a watcher that should not
+wait for the cycle to finish. Every observation reports one frozen
+`Observation` after the evidence
 is decided and before `act()` runs, final and stopped cycles
 included. It carries `machine`, `cycle`, `candidates`,
 `evidence`, `expected`, and `near_misses`, names and booleans
@@ -233,19 +233,17 @@ ambiguous turns report too, evidence and near misses attached,
 which is where a watcher earns its keep: the lost cycle is the
 one worth showing. The observation is the state at inference
 time: reobservation before `act()` may still find it gone and
-abort the action. Without a callback nothing is copied or
-built; a callback that raises ends the run before the action,
-like `on_cycle`. On `AsyncMachine` it is an async callback,
-awaited before the action.
+abort the action. Without observers nothing is copied or built.
+An unsuppressed observer error ends the run before the action.
+AsyncMachine observers are async callables, awaited before the action.
 
 ## Observe every cycle
 
-`get_runtime()` is for a state inside the cycle. `on_cycle` is for
-the caller after it: pass a callback to `run()` or `resume()` and
-every turn of the loop reports one frozen `Cycle`, unknown,
+`get_runtime()` is for a state inside the cycle.
+`machine.on_cycle(observer)` is for the caller after it: every turn
+of the loop reports one frozen `Cycle`, unknown,
 aborted, final, paused, and anomaly turns included, before
-`on_unknown`, `on_anomaly`, `on_handoff`, and the pause between
-cycles.
+unknown, anomaly, terminal, and pause handling for the turn.
 
 ```python
 import io
@@ -283,7 +281,8 @@ def write_cycle(cycle):
 
 
 machine = Machine("demo", states=[Form(), Sent()])
-machine.run({"stage": "form"}, ctx={}, poll=0, on_cycle=write_cycle)
+machine.on_cycle(write_cycle)
+machine.run({"stage": "form"}, ctx={}, poll=0)
 print([json.loads(line)["observed"] for line in journal.getvalue().splitlines()])
 print([json.loads(line)["outcome"] for line in journal.getvalue().splitlines()])
 ```
@@ -329,10 +328,9 @@ observed are all in the record. There is no replay function; the
 recorded data is the format, and the caller builds the replay its
 tests need.
 
-Without `on_cycle`, nothing is timed, copied, or built. With one,
-a callback that raises ends the run and is never retried: a
-journal that fails silently is worse than a run that fails loudly.
-On `AsyncMachine`, `on_cycle` is an async callback, awaited like
-`on_unknown` and `on_handoff`.
+Without observation or cycle observers, nothing is timed, copied,
+or built. Unsuppressed observer errors end the run and are never
+retried. On `AsyncMachine`, `on_cycle` accepts an async callable,
+awaited like the other async topics.
 
 Next: [Browser automation](browser-automation.md).

@@ -10,6 +10,7 @@ from typing import Any, cast
 from expect_observe.core import _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.machine import _dashboard_url, _MachineBase
+from expect_observe.observers import _AsyncTopic
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import AsyncState, _detect_arity
 from expect_observe.types import (
@@ -34,7 +35,7 @@ class AsyncMachine(_MachineBase):
     async, such as Playwright's async page: states subclass
     :class:`AsyncState` with coroutine ``detect()`` and ``act()``,
     the pause between cycles is an awaitable ``sleep`` defaulting to
-    :func:`asyncio.sleep`, and ``on_handoff`` is an async callback.
+    :func:`asyncio.sleep`, and registered observers are awaited.
     Everything else is the same job semantics, decided by the same
     core: one job per machine, handoff pauses, ``resume()``,
     perpetual mode, guards, store, and diagrams.
@@ -97,6 +98,65 @@ class AsyncMachine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
         )
+        self._observe_topic: _AsyncTopic[Observation] = _AsyncTopic()
+        self._cycle_topic: _AsyncTopic[Cycle] = _AsyncTopic()
+        self._unknown_topic: _AsyncTopic[UnknownState] = _AsyncTopic()
+        self._anomaly_topic: _AsyncTopic[Anomaly] = _AsyncTopic()
+        self._terminal_topic: _AsyncTopic[RunResult] = _AsyncTopic()
+
+    def on_observe(
+        self,
+        observer: Callable[[Observation], Awaitable[None]],
+        *,
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Register an observer invoked after each observation, before acting.
+
+        Observers are awaited in registration order. Exceptions are suppressed
+        by default; pass ``suppress=False`` to propagate an ``ObserverError``.
+        Returns an idempotent unsubscribe callable.
+        """
+        return self._observe_topic.add(observer, suppress=suppress)
+
+    def on_cycle(
+        self, observer: Callable[[Cycle], Awaitable[None]], *, suppress: bool = True
+    ) -> Callable[[], None]:
+        """Register an observer of finished cycles; return an unsubscribe callable.
+
+        Observer exceptions are suppressed unless ``suppress`` is false.
+        """
+        return self._cycle_topic.add(observer, suppress=suppress)
+
+    def on_unknown(
+        self,
+        observer: Callable[[UnknownState], Awaitable[None]],
+        *,
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Register an observer of the first cycle of each unknown episode.
+
+        Return an unsubscribe callable. Observer exceptions are suppressed
+        unless ``suppress`` is false.
+        """
+        return self._unknown_topic.add(observer, suppress=suppress)
+
+    def on_anomaly(
+        self, observer: Callable[[Anomaly], Awaitable[None]], *, suppress: bool = True
+    ) -> Callable[[], None]:
+        """Register an anomaly observer; return an unsubscribe callable.
+
+        Observer exceptions are suppressed unless ``suppress`` is false.
+        """
+        return self._anomaly_topic.add(observer, suppress=suppress)
+
+    def on_terminal(
+        self, observer: Callable[[RunResult], Awaitable[None]], *, suppress: bool = True
+    ) -> Callable[[], None]:
+        """Register an observer of returned results; return an unsubscribe callable.
+
+        Observer exceptions are suppressed unless ``suppress`` is false.
+        """
+        return self._terminal_topic.add(observer, suppress=suppress)
 
     async def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
@@ -206,37 +266,24 @@ class AsyncMachine(_MachineBase):
 
     async def _emit_cycle(
         self,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None,
         record: _CycleRecord | None,
     ) -> None:
-        """Hand one finished cycle to the callback, exactly once.
-
-        Marked emitted before the call, so a callback that raises
-        is never retried: it ends the run, loudly, instead of a
-        journal silently missing cycles.
-        """
-        if on_cycle is None or record is None or record.emitted:
+        """Emit one finished cycle at most once."""
+        if record is None or record.emitted:
             return
         record.emitted = True
-        await on_cycle(record.build(self.name))
+        if self._cycle_topic:
+            await self._cycle_topic.emit(record.build(self.name))
 
     async def _emit_observation(
         self,
-        on_observe: Callable[[Observation], Awaitable[None]] | None,
         run: _RunState,
         candidates: tuple[StateName, ...],
     ) -> None:
-        """Hand one observation to the callback, pre-act.
-
-        The async twin of the sync helper: every observation
-        reports, confirmed, unknown, or ambiguous, only when the
-        caller passed ``on_observe`` is anything copied or built,
-        and a callback that raises ends the run before the
-        action, like ``on_cycle``.
-        """
-        if on_observe is None:
+        """Emit an observation before acting, when observed."""
+        if not self._observe_topic:
             return
-        await on_observe(
+        await self._observe_topic.emit(
             Observation(
                 machine=self.name,
                 cycle=run.cycles,
@@ -311,14 +358,9 @@ class AsyncMachine(_MachineBase):
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
-        on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
-        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
         dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
@@ -328,7 +370,7 @@ class AsyncMachine(_MachineBase):
         :class:`MachineAlreadyRan` even while paused, handoff states
         pause with a declared need, and perpetual mode rests until
         stopped. Only the loop differs: evidence, actions, the
-        handoff callback, and sleeping are awaited.
+        observers, and sleeping are awaited.
 
         Args:
             world: The observed object passed to ``detect()`` and
@@ -338,8 +380,6 @@ class AsyncMachine(_MachineBase):
                 :meth:`Machine.run`.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised.
             max_cycles: Hard cap on cycles before an anomaly. ``None``
                 turns the cap off.
             should_stop: Optional callable checked after each
@@ -348,31 +388,6 @@ class AsyncMachine(_MachineBase):
                 seconds between cycles. The default is
                 :func:`asyncio.sleep`. Pass a world-specific pause
                 when waiting must pump that world's event loop.
-            on_handoff: Optional async callback invoked with the
-                :class:`Paused` declaration when a handoff state
-                pauses the job. It owns the channel and the wait and
-                returns true to continue inside this call, or false
-                to stay paused for :meth:`resume`. Without a callback
-                every handoff pause returns :class:`Paused` at once.
-            on_unknown: Optional async callback invoked once per
-                unknown episode, on its first cycle, as in
-                :meth:`Machine.run`. Without it the episode warns on
-                the ``expect_observe`` logger.
-            on_cycle: Optional async callback invoked once per cycle
-                with the frozen :class:`Cycle` record, awaited like
-                ``on_unknown`` and ``on_handoff``, on every way out
-                of a cycle and before the other callbacks, as in
-                :meth:`Machine.run`. Without it nothing is timed,
-                copied, or built. A callback that raises ends the
-                run and is never retried.
-            on_observe: Optional async callback invoked once per
-                observation with the frozen :class:`Observation`,
-                awaited after the evidence is decided and before
-                ``act()`` runs, as in :meth:`Machine.run`. Every
-                turn reports, unknown and ambiguous included,
-                with the surviving candidates saying which.
-                Without it nothing is copied or built; a callback
-                that raises ends the run before the action.
             dashboard: As in :meth:`Machine.run`. The reporter is
                 the async one, and its queue is closed with
                 ``await`` when the call ends, anomaly included. The
@@ -400,27 +415,29 @@ class AsyncMachine(_MachineBase):
         """
         url = _dashboard_url(dashboard)
         bound = None
+        unsubscribe: list[Callable[[], None]] = []
         try:
             run = self._core.begin_run(poll, max_cycles)
             if url is not None:
                 from expect_observe.watch import open_async_dashboard
 
-                bound = open_async_dashboard(self, url, on_observe, on_cycle)
-            return await self._execute(
+                bound = open_async_dashboard(self, url)
+                unsubscribe.append(self.on_observe(bound.on_observe))
+                unsubscribe.append(self.on_cycle(bound.on_cycle))
+            result = await self._execute(
                 world,
                 ctx,
                 poll,
-                on_anomaly,
                 max_cycles,
                 should_stop,
                 sleep,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
                 run,
             )
+            await self._terminal_topic.emit(result)
+            return result
         finally:
+            for remove in unsubscribe:
+                remove()
             if bound is not None:
                 await bound.close()
 
@@ -429,14 +446,9 @@ class AsyncMachine(_MachineBase):
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
-        on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
-        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
         dashboard: bool | int | str | None = None,
     ) -> RunResult:
         """Continue a job paused at a handoff state.
@@ -453,24 +465,12 @@ class AsyncMachine(_MachineBase):
                 updated with the human input.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised.
             max_cycles: Hard cap on cycles in this resumed stretch.
                 ``None`` turns the cap off.
             should_stop: Optional callable checked after each
                 observation. Returning true ends the job cleanly and
                 forfeits any later resume.
             sleep: Awaitable pause callback, as in :meth:`run`.
-            on_handoff: Optional async callback resolving a further
-                handoff pause inside this call, as in :meth:`run`.
-            on_unknown: Optional async unknown-episode callback, as
-                in :meth:`run`.
-            on_cycle: Optional async per-cycle callback, as in
-                :meth:`run`. Cycle numbering restarts in this
-                stretch.
-            on_observe: Optional async per-observation callback,
-                as in :meth:`run`. Cycle numbering restarts in
-                this stretch.
             dashboard: As in :meth:`run`, including the reused
                 ``run_id`` and a reporter closed when the call ends.
 
@@ -493,27 +493,29 @@ class AsyncMachine(_MachineBase):
         """
         url = _dashboard_url(dashboard)
         bound = None
+        unsubscribe: list[Callable[[], None]] = []
         try:
             run = self._core.begin_resume(poll, max_cycles)
             if url is not None:
                 from expect_observe.watch import open_async_dashboard
 
-                bound = open_async_dashboard(self, url, on_observe, on_cycle)
-            return await self._execute(
+                bound = open_async_dashboard(self, url)
+                unsubscribe.append(self.on_observe(bound.on_observe))
+                unsubscribe.append(self.on_cycle(bound.on_cycle))
+            result = await self._execute(
                 world,
                 ctx,
                 poll,
-                on_anomaly,
                 max_cycles,
                 should_stop,
                 sleep,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
                 run,
             )
+            await self._terminal_topic.emit(result)
+            return result
         finally:
+            for remove in unsubscribe:
+                remove()
             if bound is not None:
                 await bound.close()
 
@@ -522,25 +524,20 @@ class AsyncMachine(_MachineBase):
         world: Any,
         ctx: Any,
         poll: float,
-        on_anomaly: Callable[[Anomaly], None] | None,
         max_cycles: int | None,
         should_stop: Callable[[], bool] | None,
         sleep: Callable[[float], Awaitable[None]],
-        on_handoff: Callable[[Paused], Awaitable[bool]] | None,
-        on_unknown: Callable[[UnknownState], Awaitable[None]] | None,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None,
-        on_observe: Callable[[Observation], Awaitable[None]] | None,
         run: _RunState,
     ) -> RunResult:
-        """Async loop: collect evidence, act, callback, sleep.
+        """Async loop: collect evidence, act, notify observers, sleep.
 
         Every decision comes from the shared core; this loop only
         does what is asynchronous by nature. Evidence collection is
-        sequential, in declaration order. With ``on_cycle``, each
-        turn fills a cycle record as it unfolds and emits it exactly
-        once on every way out, before the other callbacks and the
-        pause between cycles. Without it, no record exists and
-        nothing is timed or copied.
+        sequential, in declaration order. With observation or cycle
+        observers, each turn fills a cycle record as it unfolds and
+        emits it exactly once on every way out, before the other topics
+        and the pause between cycles. Without either, no record exists
+        and nothing is timed or copied.
         """
         core = self._core
         try:
@@ -548,7 +545,7 @@ class AsyncMachine(_MachineBase):
                 run.cycles += 1
                 record = (
                     _CycleRecord(cycle=run.cycles, expected=run.expected)
-                    if on_cycle is not None
+                    if self._observe_topic or self._cycle_topic
                     else None
                 )
                 try:
@@ -561,17 +558,15 @@ class AsyncMachine(_MachineBase):
                     decision = core.observation(run, candidates)
                     if record is not None:
                         record.observed = decision.current
-                    await self._emit_observation(on_observe, run, decision.candidates)
+                    await self._emit_observation(run, decision.candidates)
                     if decision.anomaly is not None:
-                        await self._emit_cycle(on_cycle, record)
-                        if on_anomaly:
-                            on_anomaly(decision.anomaly)
+                        await self._emit_cycle(record)
                         raise decision.anomaly
                     if decision.unknown is not None:
-                        await self._emit_cycle(on_cycle, record)
+                        await self._emit_cycle(record)
                         if decision.unknown.cycles == 1:
-                            if on_unknown is not None:
-                                await on_unknown(decision.unknown)
+                            if self._unknown_topic:
+                                await self._unknown_topic.emit(decision.unknown)
                             else:
                                 logger.warning("%s", decision.unknown.message)
                         await sleep(poll)
@@ -581,7 +576,7 @@ class AsyncMachine(_MachineBase):
                     core.observe_decision(run, current)
                     finished = core.pre_act(run, current, ctx, should_stop)
                     if finished is not None:
-                        await self._emit_cycle(on_cycle, record)
+                        await self._emit_cycle(record)
                         return finished
                     if core.reobserve_enabled(
                         current
@@ -593,7 +588,7 @@ class AsyncMachine(_MachineBase):
                         # budget, and restart observing at once.
                         if record is not None:
                             record.outcome = "aborted"
-                        await self._emit_cycle(on_cycle, record)
+                        await self._emit_cycle(record)
                         continue
                     core.act_guard(run, current)
                     runtime = core.runtime_snapshot(
@@ -611,23 +606,26 @@ class AsyncMachine(_MachineBase):
                             record.act_ms = (time.perf_counter() - started) * 1000
                         record.outcome = _outcome_label(outcome)
                     decision = core.act_decision(run, current, outcome)
-                    await self._emit_cycle(on_cycle, record)
+                    await self._emit_cycle(record)
                     if isinstance(decision, Paused):
-                        if on_handoff is not None and await on_handoff(decision):
-                            core.handoff_resolved(run)
-                            continue
                         return core.pause(decision)
                     if decision is not None:
                         return decision
                     await sleep(poll)
                 except BaseException:
-                    # Anomaly, a raising action or callback: the
+                    # Anomaly, a raising action or observer: the
                     # cycle still reports, once, before the failure
                     # ends the job. An already emitted record is
                     # not repeated.
-                    await self._emit_cycle(on_cycle, record)
+                    await self._emit_cycle(record)
                     raise
             raise Anomaly("max_cycles", str(max_cycles))
         except BaseException as exc:
+            if isinstance(exc, Anomaly):
+                try:
+                    await self._anomaly_topic.emit(exc)
+                except BaseException as observer_exc:
+                    core.fail(observer_exc)
+                    raise
             core.fail(exc)
             raise

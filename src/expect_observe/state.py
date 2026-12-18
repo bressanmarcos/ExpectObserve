@@ -83,9 +83,8 @@ class _StateDefinition:
         final: Whether reaching this state ends the job.
         handoff: Whether this state hands control back to a human.
             Returning ``Done()`` from a handoff state pauses the job:
-            the call returns :class:`Paused` unless an ``on_handoff``
-            callback resolves the pause, and ``resume()`` continues
-            the same job later.
+            the call returns :class:`Paused`, and ``resume()``
+            continues the same job later.
         need: What a handoff state needs from outside the machine,
             declared in plain words, such as ``"one-time code"``.
             Required when ``handoff`` is true and carried by

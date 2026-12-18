@@ -291,49 +291,26 @@ def test_perpetual_handoff_pause_resume_then_stop():
         machine.resume(world, ctx, poll=0, max_cycles=None)
 
 
-def test_on_handoff_callback_resolves_pause_inside_run():
+def test_handoff_returns_paused_without_inline_resolver():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
-    seen = []
-
-    def collect_code(paused):
-        seen.append(paused)
-        ctx["code"] = "000000"
-        return True
-
-    result = machine.run(world, ctx, poll=0, on_handoff=collect_code)
-    assert result == Finished("end")
-    assert seen == [Paused("awaiting", "one-time code")]
-    # Resolved inline: nothing is left paused to resume.
-    with pytest.raises(ResumeNotAllowed):
-        machine.resume(world, ctx, poll=0)
-
-
-def test_on_handoff_returning_false_leaves_job_paused():
-    machine = build()
-    world = {"screen": "start"}
-    ctx = {"code": None}
-    result = machine.run(world, ctx, poll=0, on_handoff=lambda paused: False)
+    terminals = []
+    machine.on_terminal(terminals.append)
+    result = machine.run(world, ctx, poll=0)
     assert result == Paused("awaiting", "one-time code")
+    assert terminals == [Paused("awaiting", "one-time code")]
     ctx["code"] = "000000"
     assert machine.resume(world, ctx, poll=0) == Finished("end")
 
 
-def test_on_handoff_resolves_second_pause_during_resume():
+def test_handoff_resumes_only_after_code_is_supplied():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
     assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
-
-    # Resume without the code yet: the callback supplies it inline.
-    def collect_code(paused):
-        ctx["code"] = "000000"
-        return True
-
-    assert machine.resume(world, ctx, poll=0, on_handoff=collect_code) == Finished(
-        "end"
-    )
+    ctx["code"] = "000000"
+    assert machine.resume(world, ctx, poll=0) == Finished("end")
 
 
 class NeedlessHandoff(State):

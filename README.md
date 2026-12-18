@@ -226,12 +226,11 @@ Read in order. Each page teaches one thing, example first:
    `act`, `Expect`, `Stay`, `Done`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
-   watching each observation
-   with `on_observe`, observing every cycle with `on_cycle`.
+   and registering machine observers for observations and cycles.
 3. [Browser automation](docs/browser-automation.md): the Playwright
    and Selenium shape, confirmed actions, unexpected branches.
 4. [Pause for a human](docs/handoff.md): handoff, `Paused`,
-   `resume()`, `on_handoff`.
+   `resume()`, and terminal observer notifications.
 5. [When nothing matches](docs/unknown-and-guards.md): transient
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines

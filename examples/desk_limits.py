@@ -34,16 +34,18 @@ def main() -> None:
     desk = Desk()
     machine = build_desk()
     reporter = DashboardReporter(machine.snapshot())
+    machine.on_observe(reporter.on_observe)
+    machine.on_cycle(reporter.on_cycle)
+    machine.on_unknown(lambda episode: None)
     result = machine.run(
         desk,
         ctx={"review": None},
         poll=0,
         sleep=desk.sleep,
-        on_observe=reporter,
-        on_cycle=reporter,
-        on_handoff=lambda paused: resolve_review(desk, paused),
-        on_unknown=lambda episode: None,
     )
+    if isinstance(result, Paused):
+        resolve_review(desk, result)
+        result = machine.resume(desk, ctx={"review": None}, poll=0, sleep=desk.sleep)
     reporter.close()
     print(result.state)
 
@@ -51,14 +53,14 @@ def main() -> None:
     blank.screen = "blank"
     unknown_machine = build_unknown_stop()
     unknown_reporter = DashboardReporter(unknown_machine.snapshot())
+    unknown_machine.on_observe(unknown_reporter.on_observe)
+    unknown_machine.on_cycle(unknown_reporter.on_cycle)
+    unknown_machine.on_unknown(lambda episode: None)
     try:
         unknown_machine.run(
             blank,
             ctx={},
             poll=0,
-            on_observe=unknown_reporter,
-            on_cycle=unknown_reporter,
-            on_unknown=lambda episode: None,
         )
     except Anomaly as anomaly:
         print(anomaly.kind)
@@ -67,13 +69,13 @@ def main() -> None:
     tie = {"both": True}
     tie_machine = build_ambiguous_stop()
     tie_reporter = DashboardReporter(tie_machine.snapshot())
+    tie_machine.on_observe(tie_reporter.on_observe)
+    tie_machine.on_cycle(tie_reporter.on_cycle)
     try:
         tie_machine.run(
             tie,
             ctx={},
             poll=0,
-            on_observe=tie_reporter,
-            on_cycle=tie_reporter,
         )
     except Anomaly as anomaly:
         print(anomaly.kind)

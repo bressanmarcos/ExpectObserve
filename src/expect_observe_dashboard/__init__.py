@@ -2,8 +2,8 @@
 
 The core library stays dependency-free. It imports this package
 only when ``run()`` or ``resume()`` is called with ``dashboard``
-set, and this package knows no machine. A reporter consumes
-the ``on_observe`` and ``on_cycle`` callbacks, enqueues each
+set, and this package knows no machine. A reporter provides
+``on_observe`` and ``on_cycle`` observer methods, enqueues each
 observation as soon as the state is decided and replaces that
 turn when the cycle finishes, and posts batches from a separate
 thread or task, so watching never takes time from the watched
@@ -25,12 +25,9 @@ Run the server with ``python -m expect_observe_dashboard``, then
 report a machine::
 
     reporter = DashboardReporter(machine.snapshot())
-    machine.run(
-        world,
-        ctx,
-        on_observe=reporter.on_observe,
-        on_cycle=reporter.on_cycle,
-    )
+    machine.on_observe(reporter.on_observe)
+    machine.on_cycle(reporter.on_cycle)
+    machine.run(world, ctx)
     reporter.close()
 
 Or observations and cycles only, with the server URL named::

@@ -71,8 +71,8 @@ class _RunState:
 class _CycleRecord:
     """Mutable bookkeeping for one cycle, only when reporting it.
 
-    A loop creates one per cycle only when the caller passed
-    ``on_cycle``; without a callback nothing is timed, copied, or
+    A loop creates one per cycle when observation or cycle observers
+    are registered; without either nothing is timed, copied, or
     built. The loop fills it as the cycle unfolds and hands the
     frozen :class:`Cycle` to the callback exactly once, on every
     way out of the cycle: normal, unknown, aborted reobservation,
@@ -137,7 +137,7 @@ class _Core:
     Validation, persistence, and diagrams live in their own modules
     and are composed here. What
     stays in each loop is only what differs: collecting evidence,
-    calling ``act()``, invoking ``on_handoff``, and sleeping.
+    calling ``act()``, notifying observers, and sleeping.
     """
 
     def __init__(
@@ -616,9 +616,8 @@ class _Core:
         """Decide what an ``act()`` outcome means for the job.
 
         Returning ``None`` from this method means keep cycling. A
-        :class:`Paused` is a declared handoff pause the loop may
-        still resolve through its callback before recording it with
-        :meth:`pause`. An ``act()`` outcome of ``None`` means nothing
+        :class:`Paused` is a declared handoff pause the loop records
+        with :meth:`pause`. An ``act()`` outcome of ``None`` means nothing
         is expected. ``Stay`` is exact sugar for expecting the
         current state.
         """
@@ -679,16 +678,6 @@ class _Core:
         self._paused_handoff = paused.state
         self._resume_blocked_reason = "the job is paused"
         return paused
-
-    def handoff_resolved(self, run: _RunState) -> None:
-        """Reset budget and clock after an inline handoff resolution."""
-        run.entered = False
-        run.entered_at = None
-        run.expected = None
-        run.expected_from = None
-        run.cycle_expected = ()
-        run.deadline = None
-        run.acts = {}
 
     def finish(self, current: StateName, reason: str) -> Finished:
         """End the job in ``current``, recording why resume is refused."""

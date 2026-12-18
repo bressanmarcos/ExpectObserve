@@ -66,8 +66,9 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None, dashboard=None)` | Run one job. Returns `Finished` or `Paused`. `dashboard=True` watches it on the local page. |
+| `machine.run(world, ctx, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=None)` | Run one job. Returns `Finished` or `Paused`. `dashboard=True` watches it on the local page. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
+| `machine.on_observe(observer, *, suppress=True)`, `on_cycle(...)`, `on_unknown(...)`, `on_anomaly(...)`, `on_terminal(...)` | Register persistent observers. Each returns an idempotent unsubscribe callable. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
@@ -82,12 +83,40 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 it stays for the job, including `resume()`. `Mode` is `"lenient"` or
 `"strict"`.
 
+## Observer contract
+
+- Each topic accepts any number of observers, called in registration
+  order. Registering the same callable twice creates two registrations.
+  Each registration returns an idempotent unsubscribe callable; it
+  removes only that registration. Registrations persist across
+  `run()` and `resume()` until unsubscribed.
+- Emission uses a snapshot: subscribing or unsubscribing during an
+  emission affects later emissions, not the one in progress.
+  Registration requires a callable observer and a boolean `suppress`;
+  invalid values raise `TypeError`.
+- By default, `suppress=True` swallows observer `Exception`s.
+  All observers of the topic still run. With `suppress=False`,
+  failures are collected across the emission and raised as
+  `ObserverError`, caused by an `ExceptionGroup` in registration
+  order, even for a single failure. `BaseException`, including
+  cancellation, propagates immediately instead.
+- `on_terminal` receives `Finished` or `Paused` after the last
+  cycle, when a `run()` or `resume()` stretch would return a result;
+  stretches ending in an earlier error emit no terminal event.
+  Observer return values are ignored. If an unsuppressed terminal
+  observer fails, the result is not returned, but job state is
+  already recorded: a paused job can still be resumed, and a
+  finished job remains finished.
+- `AsyncMachine` registration methods are synchronous, but their
+  observers are async callables, awaited sequentially in registration
+  order. `Machine` observers are plain callables.
+
 ## Results and failures
 
 - `Finished(state, unknown_episodes)`: the job ended.
 - `Paused(state, need, unknown_episodes)`: handoff pause.
-- `UnknownState`: one transient unknown episode, declared through
-  `on_unknown`.
+- `UnknownState`: one transient unknown episode, delivered through
+  `machine.on_unknown(observer)`.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
   `timeout`, `act_budget`, `max_cycles`, plus `detail` and
   `near_misses`.
@@ -101,7 +130,7 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
   `seconds_in_state`. See
   [Evidence and context](evidence-and-context.md).
 - `Observation`: frozen record of one observation, handed to
-  the `on_observe` callback of `run()` and `resume()` after the
+  the `on_observe` observer after the
   evidence is decided and before `act()` runs, every turn:
   `machine`, `cycle`, `candidates`, `evidence`, `expected`,
   `near_misses`, with `kind` and `observed` derived from the
@@ -109,15 +138,18 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
   `"confirmed"`, several still tied is `"ambiguous"`. See
   [Evidence and context](evidence-and-context.md).
 - `Cycle`: frozen record of one finished turn, handed to the
-  `on_cycle` callback of `run()` and `resume()` on every way out
+  `on_cycle` observer on every way out
   of a cycle: `machine`, `cycle`, `observed`, `candidates`,
   `evidence`, `expected`, `outcome`, `detect_ms`,
   `detector_errors`, `act_ms`. Writing a journal from it belongs
-  to the caller; without a callback nothing is timed or built.
+  to the caller; without observation or cycle observers nothing is
+  timed or built.
   See [Evidence and context](evidence-and-context.md).
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `ObserverError`: unsuppressed observer failures from one topic
+  emission. Its cause is an `ExceptionGroup` in registration order.
 - `DashboardNotInstalled`: `dashboard` was set and the extra is
   not installed. The run does not start. Install with
   `pip install "expect-observe[dashboard]"`.

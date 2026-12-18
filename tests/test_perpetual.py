@@ -216,13 +216,13 @@ def test_max_cycles_cap_still_raises_when_set() -> None:
 def test_anomaly_still_raises_in_perpetual_mode() -> None:
     machine = resting_machine(max_acts_per_state=None)
     seen: list[str] = []
+    machine.on_anomaly(lambda anomaly: seen.append(anomaly.kind))
     with pytest.raises(Anomaly) as excinfo:
         machine.run(
             FakePage("nowhere"),
             {"acts": 0},
             poll=0,
             max_cycles=None,
-            on_anomaly=lambda anomaly: seen.append(anomaly.kind),
         )
     assert excinfo.value.kind == "unknown"
     assert seen == ["unknown"]

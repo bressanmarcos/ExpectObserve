@@ -7,7 +7,7 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -19,11 +19,12 @@ from expect_observe import (
     Expect,
     Finished,
     Machine,
+    ObserverError,
     Paused,
     State,
 )
 from expect_observe.errors import DASHBOARD_INSTALL_COMMAND
-from expect_observe.watch import _compose_async, _compose_sync
+from expect_observe.watch import _AsyncSession, _SyncSession
 from expect_observe_dashboard import DashboardServer
 from expect_observe_dashboard.server import (
     DASHBOARD_ANNOUNCEMENT,
@@ -198,14 +199,15 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
         seen.append(("cycle", cycle.observed))
 
     with DashboardServer(port=0) as server:
-        with pytest.raises(RuntimeError, match="user broke"):
-            make_machine().run(
+        machine = make_machine()
+        machine.on_observe(on_observe, suppress=False)
+        machine.on_cycle(on_cycle)
+        with pytest.raises(ObserverError):
+            machine.run(
                 {"stage": "form"},
                 {},
                 poll=0,
                 dashboard=server.url,
-                on_observe=on_observe,
-                on_cycle=on_cycle,
             )
         assert ("observe", "form") in seen
         assert ("cycle", "form") in seen
@@ -216,20 +218,59 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
         assert detail["cycles"]
 
 
-def test_compose_calls_both_and_reraises_the_first() -> None:
-    calls: list[str] = []
+def test_dashboard_session_close_exception_is_swallowed() -> None:
+    class MachineIdentity:
+        seq = 0
 
-    def first(_event) -> None:
-        calls.append("first")
-        raise RuntimeError("first")
+        def _note_dashboard_seq(self, seq: int) -> None:
+            self.seq = seq
 
-    def second(_event) -> None:
-        calls.append("second")
-        raise ValueError("second")
+    class Reporter:
+        seq = 7
 
-    with pytest.raises(RuntimeError, match="first"):
-        _compose_sync(first, second)(None)
-    assert calls == ["first", "second"]
+        def on_observe(self, _event) -> None:
+            pass
+
+        def on_cycle(self, _event) -> None:
+            pass
+
+        def close(self, _timeout: float) -> bool:
+            raise RuntimeError("close failed")
+
+        async def async_close(self, _timeout: float) -> bool:
+            raise RuntimeError("close failed")
+
+    identity = MachineIdentity()
+    reporter = Reporter()
+    sync_session = _SyncSession(cast("Any", identity), reporter, 1)
+    sync_session.close()
+    assert identity.seq == 7
+
+
+def test_async_dashboard_session_close_exception_is_swallowed() -> None:
+    class MachineIdentity:
+        seq = 0
+
+        def _note_dashboard_seq(self, seq: int) -> None:
+            self.seq = seq
+
+    class Reporter:
+        seq = 9
+
+        def on_observe(self, _event) -> None:
+            pass
+
+        def on_cycle(self, _event) -> None:
+            pass
+
+        async def close(self, _timeout: float) -> bool:
+            raise RuntimeError("close failed")
+
+    identity = MachineIdentity()
+    reporter = Reporter()
+    session = _AsyncSession(cast("Any", identity), reporter, 1)
+    asyncio.run(session.close())
+    assert identity.seq == 9
 
 
 def test_close_on_anomaly_leaves_the_server_up() -> None:
@@ -401,14 +442,14 @@ async def _async_cases() -> None:
             seen.append(f"cycle:{cycle.observed}")
 
         watched = AsyncMachine("demo", states=[Loading(), Ready()])
-        with pytest.raises(RuntimeError, match="user broke"):
+        watched.on_observe(on_observe, suppress=False)
+        watched.on_cycle(on_cycle)
+        with pytest.raises(ObserverError):
             await watched.run(
                 {"stage": "loading"},
                 {},
                 poll=0,
                 dashboard=server.url,
-                on_observe=on_observe,
-                on_cycle=on_cycle,
             )
         assert seen[0] == "loading"
         assert any(item.startswith("cycle:") for item in seen)
@@ -420,20 +461,6 @@ async def _async_cases() -> None:
         assert closed["closed"] is True
         assert closed["cycles"]
         assert get_json(f"{server.url}/healthz") == {"ok": True}
-
-    calls: list[str] = []
-
-    async def first(_event) -> None:
-        calls.append("first")
-        raise RuntimeError("first")
-
-    async def second(_event) -> None:
-        calls.append("second")
-        raise ValueError("second")
-
-    with pytest.raises(RuntimeError, match="first"):
-        await _compose_async(first, second)(None)
-    assert calls == ["first", "second"]
 
 
 MISSING_EXTRA = f"""

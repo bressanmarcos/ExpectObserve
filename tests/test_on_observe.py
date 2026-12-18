@@ -17,6 +17,7 @@ from expect_observe import (
     Machine,
     NearMiss,
     Observation,
+    ObserverError,
     State,
 )
 
@@ -51,9 +52,8 @@ def test_observation_fires_before_act_and_on_final() -> None:
         events.append(f"observe:{observation.observed}")
 
     machine = Machine("demo", states=[Form(), Sent()])
-    result = machine.run(
-        {"stage": "form"}, {"events": events}, poll=0, on_observe=on_observe
-    )
+    machine.on_observe(on_observe)
+    result = machine.run({"stage": "form"}, {"events": events}, poll=0)
 
     assert isinstance(result, Finished)
     assert events == ["observe:form", "act:form", "observe:sent"]
@@ -86,7 +86,8 @@ def test_unknown_turns_report_unknown_observations() -> None:
             world["stage"] = "sent"
 
     machine = Machine("demo", states=[Form(), Sent()])
-    result = machine.run(world, {}, poll=0, sleep=sleep, on_observe=seen.append)
+    machine.on_observe(seen.append)
+    result = machine.run(world, {}, poll=0, sleep=sleep)
 
     assert isinstance(result, Finished)
     assert [o.kind for o in seen] == ["unknown", "unknown", "confirmed"]
@@ -108,8 +109,9 @@ def test_unknown_observation_carries_near_misses() -> None:
 
     seen: list[Observation] = []
     machine = Machine("demo", states=[Almost()], unknown_grace_cycles=0)
+    machine.on_observe(seen.append)
     with pytest.raises(Anomaly) as raised:
-        machine.run({}, {}, poll=0, on_observe=seen.append)
+        machine.run({}, {}, poll=0)
 
     assert raised.value.kind == "unknown"
     assert len(seen) == 1
@@ -144,8 +146,9 @@ def test_ambiguous_turn_reports_tied_candidates() -> None:
 
     seen: list[Observation] = []
     machine = Machine("demo", states=[Twin(), Other(), Almost()])
+    machine.on_observe(seen.append)
     with pytest.raises(Anomaly) as raised:
-        machine.run({}, {}, poll=0, on_observe=seen.append)
+        machine.run({}, {}, poll=0)
 
     assert raised.value.kind == "ambiguous"
     assert len(seen) == 1
@@ -173,7 +176,8 @@ def test_tie_broken_by_priority_reports_one_candidate() -> None:
 
     seen: list[Observation] = []
     machine = Machine("demo", states=[Page(), Banner()])
-    result = machine.run({}, {}, poll=0, on_observe=seen.append)
+    machine.on_observe(seen.append)
+    result = machine.run({}, {}, poll=0)
 
     assert isinstance(result, Finished)
     assert len(seen) == 1
@@ -192,15 +196,17 @@ def test_raising_callback_ends_run_before_act() -> None:
         raise RuntimeError("watcher down")
 
     machine = Machine("demo", states=[Form(), Sent()])
-    with pytest.raises(RuntimeError, match="watcher down"):
+    machine.on_observe(on_observe, suppress=False)
+    machine.on_cycle(cycles.append)
+    with pytest.raises(ObserverError) as raised:
         machine.run(
             {"stage": "form"},
             {"events": events},
             poll=0,
-            on_observe=on_observe,
-            on_cycle=cycles.append,
         )
 
+    assert isinstance(raised.value.__cause__, ExceptionGroup)
+    assert isinstance(raised.value.__cause__.exceptions[0], RuntimeError)
     assert events == []
     assert len(cycles) == 1
     assert cycles[0].observed == "form"
@@ -212,7 +218,8 @@ def test_evidence_is_a_copy() -> None:
         observation.evidence["form"]["form shown"] = False
 
     machine = Machine("demo", states=[Form(), Sent()])
-    machine.run({"stage": "form"}, {"events": []}, poll=0, on_observe=on_observe)
+    machine.on_observe(on_observe)
+    machine.run({"stage": "form"}, {"events": []}, poll=0)
 
     assert machine.evidence["sent"] == {"sent": True}
 
@@ -237,10 +244,11 @@ def test_resume_reports_observations_with_fresh_numbering() -> None:
     world = {"stage": "gate"}
     ctx: dict = {}
     machine = Machine("demo", states=[Gate(), Sent()])
-    paused = machine.run(world, ctx, poll=0, on_observe=seen.append)
+    machine.on_observe(seen.append)
+    paused = machine.run(world, ctx, poll=0)
     assert paused.state == "gate"
     ctx["code"] = "123456"
-    result = machine.resume(world, ctx, poll=0, on_observe=seen.append)
+    result = machine.resume(world, ctx, poll=0)
 
     assert isinstance(result, Finished)
     assert [(o.cycle, o.observed) for o in seen] == [
@@ -276,9 +284,8 @@ def test_async_observation_fires_before_act() -> None:
         events.append(f"observe:{observation.observed}")
 
     machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
-    result = asyncio.run(
-        machine.run({"stage": "form"}, {}, poll=0, on_observe=on_observe)
-    )
+    machine.on_observe(on_observe)
+    result = asyncio.run(machine.run({"stage": "form"}, {}, poll=0))
 
     assert isinstance(result, Finished)
     assert events == ["observe:form", "act:form", "observe:sent"]
@@ -303,9 +310,8 @@ def test_async_unknown_turn_reports_observation() -> None:
         world["stage"] = "sent"
 
     machine = AsyncMachine("demo", states=[AsyncSent()])
-    result = asyncio.run(
-        machine.run(world, {}, poll=0, sleep=sleep, on_observe=on_observe)
-    )
+    machine.on_observe(on_observe)
+    result = asyncio.run(machine.run(world, {}, poll=0, sleep=sleep))
 
     assert isinstance(result, Finished)
     assert [o.kind for o in seen] == ["unknown", "confirmed"]

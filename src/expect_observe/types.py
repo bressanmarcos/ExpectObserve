@@ -143,7 +143,7 @@ class UnknownState:
         expected: Expected destinations from the last action, if any.
         cycles: Unknown cycles in the episode so far. In a result
             summary this is the episode total; in the ``on_unknown``
-            callback it is 1, the first cycle.
+            observer it is 1, the first cycle.
         grace_cycles: Grace budget the machine was configured with.
         evidence: Named detector evidence from the unknown cycle,
             keyed by state name.
@@ -207,9 +207,7 @@ class Paused:
 
     The machine declares the pause and the need; the caller decides
     the channel and the wait, then continues the same job with
-    :meth:`Machine.resume` or
-    :meth:`AsyncMachine.resume`, unless an ``on_handoff`` callback already
-    resolved the pause inside the call.
+    :meth:`Machine.resume` or :meth:`AsyncMachine.resume`.
 
     Attributes:
         state: Name of the handoff state the job paused in.

@@ -42,6 +42,14 @@ class Anomaly(Exception):
         self.near_misses = near_misses
 
 
+class ObserverError(RuntimeError):
+    """One or more unsuppressed observers failed during an emission.
+
+    The cause is an :class:`ExceptionGroup` containing those exceptions
+    in registration order.
+    """
+
+
 class MachineAlreadyRan(RuntimeError):
     """A machine was asked to run a second time.
 

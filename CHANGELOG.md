@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Breaking:** the machine is now an observable. Multiple
+  observers register directly on `Machine` or `AsyncMachine`
+  through `on_observe`, `on_cycle`, `on_unknown`, `on_anomaly`,
+  and `on_terminal`; every `on_*` callback parameter is removed
+  from `run()` and `resume()`. `on_handoff` and inline handoff
+  resolution are removed: handoff always returns `Paused`, and
+  the caller supplies the next values and calls `resume()`.
+  `on_terminal` receives `Finished` or `Paused`, and
+  `ObserverError` replaces unsuppressed observer failures with
+  an `ExceptionGroup` as its cause.
+
 ## [0.6.0]
 
 - `dashboard` on `run()` and `resume()`, for `Machine` and

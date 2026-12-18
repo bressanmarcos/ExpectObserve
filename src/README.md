@@ -34,7 +34,19 @@ The usual way is the `dashboard` argument of `run()` and
 extra above is installed:
 
 ```python
-machine.run(world, ctx, dashboard=True)
+from expect_observe import Machine, State
+
+
+class Ready(State):
+    name = "ready"
+    final = True
+
+    def detect(self, world):
+        return world["ready"]
+
+
+machine = Machine("example", states=[Ready()])
+machine.run({"ready": True}, {}, dashboard=0, poll=0)
 ```
 
 `True` starts a local page on `http://127.0.0.1:8765`, prints
@@ -49,17 +61,33 @@ You can also start the server yourself and own the reporter:
 python -m expect_observe_dashboard
 ```
 
-The server listens on `http://127.0.0.1:8765`. Pass the reporter
-as both `on_observe` and `on_cycle`. The observation is enqueued
-as soon as the state is decided, before `act()` runs, and the
-finished cycle replaces that same turn:
+The server listens on `http://127.0.0.1:8765`. Register the
+reporter's methods with the machine. The observation is enqueued as
+soon as the state is decided, before `act()` runs, and the finished
+cycle replaces that same turn. This self-contained example starts
+its own server on a free port:
 
 ```python
-from expect_observe_dashboard import DashboardReporter
+from expect_observe import Machine, State
+from expect_observe_dashboard import DashboardReporter, DashboardServer
 
-reporter = DashboardReporter(machine.snapshot())
-machine.run(world, ctx, on_observe=reporter, on_cycle=reporter)
+
+class Ready(State):
+    name = "ready"
+    final = True
+
+    def detect(self, world):
+        return world["ready"]
+
+
+server = DashboardServer(port=0).start()
+machine = Machine("example", states=[Ready()])
+reporter = DashboardReporter(machine.snapshot(), url=server.url)
+machine.on_observe(reporter.on_observe)
+machine.on_cycle(reporter.on_cycle)
+machine.run({"ready": True}, {}, poll=0)
 reporter.close()
+server.stop()
 ```
 
 The full guide lives in the repository:

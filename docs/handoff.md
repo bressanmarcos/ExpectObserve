@@ -49,10 +49,10 @@ print(machine.resume(page, ctx, poll=0).state)
   rediscovers where the world is.
 - `resume()` without a handoff pause raises `ResumeNotAllowed`.
 
-## Resolve inside the call
+## Witness the paused result
 
-When the caller can answer right away, `on_handoff` resolves the
-pause without returning:
+A terminal observer can record or report the handoff. It cannot
+resolve or continue the pause:
 
 ```python
 from expect_observe import Done, Expect, Machine, State
@@ -82,23 +82,18 @@ class Inbox(State):
         return page["screen"] == "inbox"
 
 
-ctx = {"code": None}
-
-
-def collect_code(paused):
-    print("paused:", paused.state, "needs", paused.need)
-    ctx["code"] = "000000"
-    return True
-
-
 machine = Machine("login", states=[CodePrompt(), Inbox()])
-result = machine.run({"screen": "code"}, ctx, poll=0, on_handoff=collect_code)
-print(result.state)
+machine.on_terminal(lambda result: print("paused:", result.state, "needs", result.need))
+paused = machine.run(
+    {"screen": "code"},
+    ctx={"code": None},
+    poll=0,
+)
+print(paused.state)
 ```
-
-Return `True` to continue, `False` to stay paused. The machine
-declares the pause and the need only: channel, wait, and approval
-policy belong to the caller. Full example:
+The machine declares the pause and the need only: channel, wait,
+and approval policy belong to the caller. Supply the code, then
+call `resume()` as in the first snippet. Full example:
 [login_with_code.py](../examples/login_with_code.py).
 
 Next: [When nothing matches](unknown-and-guards.md).

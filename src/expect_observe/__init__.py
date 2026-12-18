@@ -23,11 +23,11 @@ A machine carries one job. A second ``run()`` raises
 state instances and their per-job fields start clean. The one pause
 inside a job is a handoff: when a ``handoff`` state returns ``Done()``,
 the machine declares a pause and what it needs, and the caller decides
-the channel and the wait. Without an ``on_handoff`` callback the call
-returns :class:`Paused` and :meth:`Machine.resume` continues the same
-job on the same state instances once the human has acted; with one,
-the callback resolves the pause inside the call. A job that ends
-returns :class:`Finished`. The machine knows no channel and no human
+the channel and the wait. The call returns :class:`Paused`; registered
+terminal observers receive that result, and :meth:`Machine.resume`
+continues the same job on the same state instances once the human has
+acted. A job that ends returns :class:`Finished`. The machine knows no
+channel and no human
 time: it never messages anyone and never waits on a person by
 itself. What a job learned about observed transitions survives
 recreation through the optional ``store`` file.
@@ -56,7 +56,7 @@ The same definition runs synchronously through :class:`State` and
 :class:`Machine`, or asynchronously through :class:`AsyncState` and
 :class:`AsyncMachine`, for worlds whose API is async, such as
 Playwright's async page. Both share one decision core: evidence
-collection, acting, callbacks, and sleeping are the only loop-specific
+collection, acting, observer emission, and sleeping are the only loop-specific
 parts, and sync and async states never mix in one machine.
 
 Inside ``detect()`` and ``act()``, :func:`get_runtime` returns a
@@ -75,21 +75,26 @@ serializable data with no state instance in it. Tests, diagrams,
 auditors, and watchers consume that value without knowing the
 machine, and the machine knows none of them.
 
-Passing ``on_observe`` to ``run()`` or ``resume()`` reports every
-observation as a frozen :class:`Observation` after the evidence
-is decided and before ``act()`` runs, for a watcher that should
+Register ``on_observe`` on the machine to receive every observation
+as a frozen :class:`Observation` after the evidence is decided and
+before ``act()`` runs, for a watcher that should
 not wait for the cycle to finish. The surviving candidates say
 which turn it was: none is unknown, one is the confirmed state,
 and several still tied is ambiguous, with evidence and near
 misses attached either way.
 
-Passing ``on_cycle`` to ``run()`` or ``resume()`` reports every
-turn of the loop as a frozen :class:`Cycle`: observed state,
+Register ``on_cycle`` on the machine to receive every turn of the loop
+as a frozen :class:`Cycle`: observed state,
 candidates, evidence, expectation, outcome, detector times and
 error type names, and action time, on unknown, aborted, final,
 paused, and anomaly cycles alike. What to do with it, such as
-writing a journal, belongs to the caller; the library opens no
-file, and without a callback nothing is timed or built.
+writing a journal, belongs to the caller. Registration also persists
+across ``run()`` and ``resume()`` stretches. The library opens no
+file, and without observation or cycle observers nothing is timed or
+built. Other topics have ``on_unknown``, ``on_anomaly``, and
+``on_terminal`` registration methods. Observer exceptions are
+controlled with ``suppress``; unsuppressed errors raise
+:class:`ObserverError`.
 
 ``dashboard=True`` on ``run()`` or ``resume()`` watches the job
 on a local page. The dashboard is a separate install,
@@ -117,6 +122,7 @@ from expect_observe.errors import (
     DashboardPortInUse,
     MachineAlreadyRan,
     NoActiveRun,
+    ObserverError,
     ResumeNotAllowed,
 )
 from expect_observe.machine import Machine
@@ -166,6 +172,7 @@ __all__ = [
     "Observation",
     "ObservationKind",
     "ObservedEvidence",
+    "ObserverError",
     "Outcome",
     "Paused",
     "ResumeNotAllowed",
@@ -184,4 +191,4 @@ __all__ = [
 __version__ = "0.6.0"
 
 logger = logging.getLogger(__name__)
-"""Library logger: unknown episodes warn here without a callback."""
+"""Library logger: unknown episodes warn here without an unknown observer."""

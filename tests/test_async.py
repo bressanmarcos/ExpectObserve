@@ -150,28 +150,22 @@ def test_handoff_pause_and_resume(kind):
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
-def test_on_handoff_resolves_inline(kind):
+def test_handoff_always_returns_paused_without_inline_resolver(kind):
     machine = build(kind)
     world = {"screen": "start"}
     ctx = {"code": None}
-    seen = []
+    terminals = []
     if kind == "sync":
-
-        def collect(paused):
-            seen.append(paused)
-            ctx["code"] = "000000"
-            return True
-
+        machine.on_terminal(terminals.append)
     else:
 
-        async def collect(paused):
-            seen.append(paused)
-            ctx["code"] = "000000"
-            return True
+        async def collect_terminal(result):
+            terminals.append(result)
 
-    result = drive(kind, machine, "run", world, ctx, on_handoff=collect)
-    assert result == Finished("end")
-    assert seen == [Paused("awaiting", "one-time code")]
+        machine.on_terminal(collect_terminal)
+    result = drive(kind, machine, "run", world, ctx)
+    assert result == Paused("awaiting", "one-time code")
+    assert terminals == [Paused("awaiting", "one-time code")]
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])

@@ -3,10 +3,9 @@
 The ``awaiting_code`` state carries ``handoff=True`` and its ``act()``
 returns ``Done()`` while no code is available, so ``run()`` returns
 ``Paused`` declaring the state and its need. The machine knows no
-channel and no human time: the caller collects the code however it
-likes, puts it in the context, and calls ``resume()`` on the same
-machine, or passes an ``on_handoff`` callback to resolve the pause
-inside the call. All values here are placeholders.
+channel and no human time: the caller collects the code, puts it in
+the context, and calls ``resume()`` on the same machine. All values
+here are placeholders.
 """
 
 from __future__ import annotations

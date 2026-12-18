@@ -12,10 +12,9 @@ import errno
 import threading
 import urllib.parse
 import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from expect_observe import Cycle, MachineSnapshot, Observation
+from expect_observe import MachineSnapshot
 from expect_observe.errors import (
     DASHBOARD_INSTALL_COMMAND,
     DashboardNotInstalled,
@@ -112,10 +111,8 @@ def prepare_dashboard(dashboard: bool | int | str) -> str:
 def open_sync_dashboard(
     machine: _RunIdentity,
     url: str,
-    on_observe: Callable[[Observation], None] | None,
-    on_cycle: Callable[[Cycle], None] | None,
 ) -> "_SyncSession":
-    """Build this stretch's reporter and compose it with the caller.
+    """Build this stretch's reporter.
 
     The snapshot is taken from the machine. ``run_id`` is generated
     on the first watched stretch and reused after that. ``seq``
@@ -132,8 +129,6 @@ def open_sync_dashboard(
     return _SyncSession(
         machine,
         reporter,
-        _compose_sync(on_observe, reporter.on_observe),
-        _compose_sync(on_cycle, reporter.on_cycle),
         api.flush_timeout,
     )
 
@@ -141,8 +136,6 @@ def open_sync_dashboard(
 def open_async_dashboard(
     machine: _RunIdentity,
     url: str,
-    on_observe: Callable[[Observation], Awaitable[None]] | None,
-    on_cycle: Callable[[Cycle], Awaitable[None]] | None,
 ) -> "_AsyncSession":
     """Async twin of :func:`open_sync_dashboard`.
 
@@ -160,62 +153,62 @@ def open_async_dashboard(
     return _AsyncSession(
         machine,
         reporter,
-        _compose_async(on_observe, reporter.on_observe),
-        _compose_async(on_cycle, reporter.on_cycle),
         api.flush_timeout,
     )
 
 
 class _SyncSession:
-    """One sync stretch: composed callbacks, and a close for its queue."""
+    """One sync stretch: reporter callbacks and a close for its queue."""
 
     def __init__(
         self,
         machine: _RunIdentity,
         reporter: Any,
-        on_observe: Callable[[Observation], None],
-        on_cycle: Callable[[Cycle], None],
         flush_timeout: float,
     ) -> None:
         """Hold the reporter until :meth:`close`."""
         self._machine = machine
         self._reporter = reporter
-        self.on_observe = on_observe
-        self.on_cycle = on_cycle
+        self.on_observe = reporter.on_observe
+        self.on_cycle = reporter.on_cycle
         self._flush_timeout = flush_timeout
 
     def close(self) -> None:
         """Flush this stretch's queue. The shared server stays up."""
         try:
-            self._reporter.close(self._flush_timeout)
-        finally:
-            self._machine._note_dashboard_seq(self._reporter.seq)
+            try:
+                self._reporter.close(self._flush_timeout)
+            finally:
+                self._machine._note_dashboard_seq(self._reporter.seq)
+        except Exception:
+            pass
 
 
 class _AsyncSession:
-    """One async stretch: composed callbacks, and a close for its queue."""
+    """One async stretch: reporter callbacks and a close for its queue."""
 
     def __init__(
         self,
         machine: _RunIdentity,
         reporter: Any,
-        on_observe: Callable[[Observation], Awaitable[None]],
-        on_cycle: Callable[[Cycle], Awaitable[None]],
         flush_timeout: float,
     ) -> None:
         """Hold the reporter until :meth:`close`."""
         self._machine = machine
         self._reporter = reporter
-        self.on_observe = on_observe
-        self.on_cycle = on_cycle
+        self.on_observe = reporter.on_observe
+        self.on_cycle = reporter.on_cycle
         self._flush_timeout = flush_timeout
 
     async def close(self) -> None:
         """Flush this stretch's queue. The shared server stays up."""
         try:
-            await self._reporter.close(self._flush_timeout)
-        finally:
-            self._machine._note_dashboard_seq(self._reporter.seq)
+            try:
+                await self._reporter.close(self._flush_timeout)
+            finally:
+                self._machine._note_dashboard_seq(self._reporter.seq)
+        except Exception:
+            pass
 
 
 def _reject_bad_dashboard(dashboard: bool | int | str) -> None:
@@ -335,67 +328,3 @@ def _ensure_run_id(machine: _RunIdentity) -> tuple[str, int]:
     run_id = machine.run_id
     assert run_id is not None  # assigned on the line above, or already stored
     return run_id, machine._dashboard_sequence()
-
-
-def _compose_sync(
-    user: Callable[[Any], None] | None,
-    dashboard: Callable[[Any], None],
-) -> Callable[[Any], None]:
-    """Call the user's callback, then the dashboard, then re-raise the first.
-
-    Both run even when the first raises, so a failing watcher still
-    leaves the observation on the dashboard. The exception that
-    happened first is the one the run sees.
-    """
-    if user is None:
-        return dashboard
-
-    def both(event: Any) -> None:
-        first = _call_both(lambda: user(event), lambda: dashboard(event))
-        if first is not None:
-            raise first
-
-    return both
-
-
-def _compose_async(
-    user: Callable[[Any], Awaitable[None]] | None,
-    dashboard: Callable[[Any], Awaitable[None]],
-) -> Callable[[Any], Awaitable[None]]:
-    """Async twin of :func:`_compose_sync`."""
-    if user is None:
-        return dashboard
-
-    async def both(event: Any) -> None:
-        first: BaseException | None = None
-        try:
-            await user(event)
-        except BaseException as exc:
-            first = exc
-        try:
-            await dashboard(event)
-        except BaseException as exc:
-            if first is None:
-                first = exc
-        if first is not None:
-            raise first
-
-    return both
-
-
-def _call_both(
-    first_call: Callable[[], None],
-    second_call: Callable[[], None],
-) -> BaseException | None:
-    """Run both calls and return the first exception, if either raised."""
-    first: BaseException | None = None
-    try:
-        first_call()
-    except BaseException as exc:
-        first = exc
-    try:
-        second_call()
-    except BaseException as exc:
-        if first is None:
-            first = exc
-    return first
