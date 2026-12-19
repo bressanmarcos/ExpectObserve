@@ -92,9 +92,12 @@ writing a journal, belongs to the caller. Registration also persists
 across ``run()`` and ``resume()`` stretches. The library opens no
 file, and without observation or cycle observers nothing is timed or
 built. Other topics have ``on_unknown``, ``on_anomaly``, and
-``on_terminal`` registration methods. Observer exceptions are
-controlled with ``suppress``; unsuppressed errors raise
-:class:`ObserverError`.
+``on_terminal`` registration methods. All registrations default to
+``wait=False, suppress=True``. Use ``wait=True`` when the machine
+must wait for delivery, for example when writing a journal. With
+``wait=True``, suppressed exceptions are recorded; unsuppressed
+failures raise :class:`ObserverError`. ``wait=False, suppress=False``
+is invalid and raises :class:`InvalidObserverOptions`.
 
 ``dashboard=True`` on ``run()`` or ``resume()`` watches the job
 on a local page. The dashboard is a separate install,
@@ -120,6 +123,7 @@ from expect_observe.errors import (
     Anomaly,
     DashboardNotInstalled,
     DashboardPortInUse,
+    InvalidObserverOptions,
     MachineAlreadyRan,
     NoActiveRun,
     ObserverError,
@@ -163,6 +167,7 @@ __all__ = [
     "Evidence",
     "Expect",
     "Finished",
+    "InvalidObserverOptions",
     "Machine",
     "MachineAlreadyRan",
     "MachineSnapshot",

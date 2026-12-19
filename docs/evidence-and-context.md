@@ -217,8 +217,9 @@ it stays pure and testable in isolation.
 
 ## Watch the observed state
 
-`machine.on_observe(observer)` registers a watcher that should not
-wait for the cycle to finish. Every observation reports one frozen
+`machine.on_observe(observer)` registers a fire-and-forget watcher by
+default: `wait=False, suppress=True`. It does not wait for delivery
+before the cycle continues. Every observation reports one frozen
 `Observation` after the evidence
 is decided and before `act()` runs, final and stopped cycles
 included. It carries `machine`, `cycle`, `candidates`,
@@ -235,7 +236,8 @@ one worth showing. The observation is the state at inference
 time: reobservation before `act()` may still find it gone and
 abort the action. Without observers nothing is copied or built.
 An unsuppressed observer error ends the run before the action.
-AsyncMachine observers are async callables, awaited before the action.
+AsyncMachine FF observers are scheduled as tasks; waited async
+observers are awaited before the action.
 
 ## Observe every cycle
 
@@ -281,13 +283,16 @@ def write_cycle(cycle):
 
 
 machine = Machine("demo", states=[Form(), Sent()])
-machine.on_cycle(write_cycle)
+machine.on_cycle(write_cycle, wait=True)
 machine.run({"stage": "form"}, ctx={}, poll=0)
 print([json.loads(line)["observed"] for line in journal.getvalue().splitlines()])
 print([json.loads(line)["outcome"] for line in journal.getvalue().splitlines()])
 ```
 
-The journal is yours. The library opens no file, picks no format,
+The journal is yours. Pass `wait=True` because the callback reads and
+appends the delivered record; fire-and-forget delivery is not allowed
+to stand in for synchronous journal completion. The library opens no
+file, picks no format,
 and rotates nothing: `write_cycle` above writes JSONL to a buffer,
 and an application writes it to its own file, store, or log
 pipeline, with whatever retention it wants. A `Cycle` carries

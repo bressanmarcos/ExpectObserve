@@ -89,7 +89,7 @@ def test_callback_once_per_episode_and_candidate_resets() -> None:
     world = ["login"]
     seen: list[UnknownState] = []
     machine = Machine("demo", states=[Login(), Hub()])
-    machine.on_unknown(seen.append)
+    machine.on_unknown(seen.append, wait=True)
     result = machine.run(
         world,
         None,
@@ -105,7 +105,7 @@ def test_beyond_grace_raises_unknown_with_evidence() -> None:
     world = ["login"]
     seen: list[UnknownState] = []
     machine = Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=2)
-    machine.on_unknown(seen.append)
+    machine.on_unknown(seen.append, wait=True)
     with pytest.raises(Anomaly) as excinfo:
         machine.run(
             world,
@@ -150,7 +150,7 @@ def test_paused_carries_episode_summary() -> None:
     login = Login()
     login.transitions = {"gate": "submit"}
     machine = Machine("demo", states=[login, Gate(), Hub()])
-    machine.on_unknown(lambda unknown: None)
+    machine.on_unknown(lambda unknown: None, wait=True)
     result = machine.run(
         world,
         None,
@@ -165,7 +165,7 @@ def test_episode_in_store_draws_dashed_unknown_node(tmp_path) -> None:
     store = tmp_path / "observed.json"
     world = ["login"]
     machine = Machine("demo", states=[Login(), Hub()], store=store)
-    machine.on_unknown(lambda unknown: None)
+    machine.on_unknown(lambda unknown: None, wait=True)
     machine.run(
         world,
         None,
@@ -218,7 +218,7 @@ def test_async_within_grace_callback_once_and_summary() -> None:
         seen.append(unknown)
 
     machine = AsyncMachine("demo", states=[AsyncLogin(), AsyncHub()])
-    machine.on_unknown(on_unknown)
+    machine.on_unknown(on_unknown, wait=True)
     result = asyncio.run(
         machine.run(
             world,
@@ -239,7 +239,7 @@ def test_async_beyond_grace_and_zero_raise() -> None:
     machine = AsyncMachine(
         "demo", states=[AsyncLogin(), AsyncHub()], unknown_grace_cycles=1
     )
-    machine.on_unknown(lambda unknown: asyncio.sleep(0))
+    machine.on_unknown(lambda unknown: asyncio.sleep(0), wait=True)
     with pytest.raises(Anomaly) as excinfo:
         asyncio.run(
             machine.run(

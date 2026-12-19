@@ -34,9 +34,9 @@ def main() -> None:
     desk = Desk()
     machine = build_desk()
     reporter = DashboardReporter(machine.snapshot())
-    machine.on_observe(reporter.on_observe)
-    machine.on_cycle(reporter.on_cycle)
-    machine.on_unknown(lambda episode: None)
+    machine.on_observe(reporter.on_observe, wait=True)
+    machine.on_cycle(reporter.on_cycle, wait=True)
+    machine.on_unknown(lambda episode: None, wait=True)
     result = machine.run(
         desk,
         ctx={"review": None},
@@ -53,9 +53,9 @@ def main() -> None:
     blank.screen = "blank"
     unknown_machine = build_unknown_stop()
     unknown_reporter = DashboardReporter(unknown_machine.snapshot())
-    unknown_machine.on_observe(unknown_reporter.on_observe)
-    unknown_machine.on_cycle(unknown_reporter.on_cycle)
-    unknown_machine.on_unknown(lambda episode: None)
+    unknown_machine.on_observe(unknown_reporter.on_observe, wait=True)
+    unknown_machine.on_cycle(unknown_reporter.on_cycle, wait=True)
+    unknown_machine.on_unknown(lambda episode: None, wait=True)
     try:
         unknown_machine.run(
             blank,
@@ -69,8 +69,8 @@ def main() -> None:
     tie = {"both": True}
     tie_machine = build_ambiguous_stop()
     tie_reporter = DashboardReporter(tie_machine.snapshot())
-    tie_machine.on_observe(tie_reporter.on_observe)
-    tie_machine.on_cycle(tie_reporter.on_cycle)
+    tie_machine.on_observe(tie_reporter.on_observe, wait=True)
+    tie_machine.on_cycle(tie_reporter.on_cycle, wait=True)
     try:
         tie_machine.run(
             tie,

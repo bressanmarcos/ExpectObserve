@@ -241,6 +241,17 @@ Read in order. Each page teaches one thing, example first:
 8. [Diagrams and API](docs/diagrams-and-api.md): generated diagrams,
    the full surface, honest limits.
 
+## Observer delivery
+
+Every `on_*` registration defaults to `wait=False, suppress=True`.
+Fire-and-forget delivery does not block the machine: synchronous
+observers use a background thread and asynchronous observers use
+tasks. Use `wait=True` for journal, snapshot, dashboard, or other
+consumers that require completed delivery and backpressure. The valid
+wait/suppress combinations are `wait=True` with either suppression
+mode, or `wait=False, suppress=True`; `wait=False, suppress=False`
+raises `InvalidObserverOptions`.
+
 ## Examples
 
 Complete runnable programs:

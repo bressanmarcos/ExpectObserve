@@ -93,6 +93,10 @@ asyncio.run(main())
 - The five `on_observe`, `on_cycle`, `on_unknown`, `on_anomaly`,
   and `on_terminal` registration methods follow the machine:
   async callables for `AsyncMachine`, plain callables for `Machine`.
+  Both default to `wait=False, suppress=True`. Pass `wait=True` to
+  await delivery and apply backpressure; pass `wait=True, suppress=False`
+  to collect unsuppressed failures. Invalid `wait=False, suppress=False`
+  combinations raise `InvalidObserverOptions`.
 
 Full example: [async_login.py](../examples/async_login.py).
 

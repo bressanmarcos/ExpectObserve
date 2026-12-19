@@ -32,8 +32,8 @@ class Sent(State):
 def report_demo(server: DashboardServer) -> None:
     machine = Machine("demo", states=[Form(), Sent()])
     reporter = DashboardReporter(machine.snapshot(), url=server.url)
-    machine.on_observe(reporter)
-    machine.on_cycle(reporter)
+    machine.on_observe(reporter, wait=True)
+    machine.on_cycle(reporter, wait=True)
     result = machine.run({"stage": "form"}, {}, poll=0)
     assert isinstance(result, Finished)
     assert reporter.close(timeout=5)
@@ -202,8 +202,8 @@ def test_hover_marks_every_matching_observation_except_the_focused_chip() -> Non
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
         machine = Machine("loop", states=[Loop()], perpetual=True)
         reporter = DashboardReporter(machine.snapshot(), url=server.url)
-        machine.on_observe(reporter)
-        machine.on_cycle(reporter)
+        machine.on_observe(reporter, wait=True)
+        machine.on_cycle(reporter, wait=True)
         try:
             machine.run(
                 {},
@@ -312,8 +312,8 @@ def test_ambiguous_and_detector_error_are_named() -> None:
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
         tie = Machine("tie", states=[Left(), Right()], perpetual=True)
         tie_reporter = DashboardReporter(tie.snapshot(), url=server.url)
-        tie.on_observe(tie_reporter)
-        tie.on_cycle(tie_reporter)
+        tie.on_observe(tie_reporter, wait=True)
+        tie.on_cycle(tie_reporter, wait=True)
         try:
             tie.run(
                 {"both": True},
@@ -326,9 +326,9 @@ def test_ambiguous_and_detector_error_are_named() -> None:
 
         watch = Machine("watch", states=[Watch(), Settled()], unknown_grace_cycles=2)
         watch_reporter = DashboardReporter(watch.snapshot(), url=server.url)
-        watch.on_observe(watch_reporter)
-        watch.on_cycle(watch_reporter)
-        watch.on_unknown(lambda episode: None)
+        watch.on_observe(watch_reporter, wait=True)
+        watch.on_cycle(watch_reporter, wait=True)
+        watch.on_unknown(lambda episode: None, wait=True)
         watch.run(
             {"fault": True, "stage": "watch"},
             {},
@@ -476,8 +476,8 @@ def test_lower_node_stays_inside_a_branched_graph() -> None:
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
         machine = Machine("branch", states=[Start(), Left(), Right()])
         reporter = DashboardReporter(machine.snapshot(), url=server.url)
-        machine.on_observe(reporter)
-        machine.on_cycle(reporter)
+        machine.on_observe(reporter, wait=True)
+        machine.on_cycle(reporter, wait=True)
         result = machine.run({"stage": "start"}, {}, poll=0)
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)
@@ -543,8 +543,8 @@ def test_selecting_another_run_refits_the_graph() -> None:
         report_demo(server)
         lone = Machine("lone", states=[Done()])
         reporter = DashboardReporter(lone.snapshot(), url=server.url)
-        lone.on_observe(reporter)
-        lone.on_cycle(reporter)
+        lone.on_observe(reporter, wait=True)
+        lone.on_cycle(reporter, wait=True)
         result = lone.run({}, {}, poll=0)
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)

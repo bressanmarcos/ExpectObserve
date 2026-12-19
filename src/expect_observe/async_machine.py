@@ -1,7 +1,9 @@
 """The asynchronous machine, twin of the synchronous one."""
 
 import asyncio
+import contextlib
 import logging
+import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
@@ -98,39 +100,98 @@ class AsyncMachine(_MachineBase):
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
         )
-        self._observe_topic: _AsyncTopic[Observation] = _AsyncTopic()
-        self._cycle_topic: _AsyncTopic[Cycle] = _AsyncTopic()
-        self._unknown_topic: _AsyncTopic[UnknownState] = _AsyncTopic()
-        self._anomaly_topic: _AsyncTopic[Anomaly] = _AsyncTopic()
-        self._terminal_topic: _AsyncTopic[RunResult] = _AsyncTopic()
+        self._pending_observer_tasks: set[asyncio.Task[None]] = set()
+        self._last_observer_task: asyncio.Task[None] | None = None
+        self._fire_and_forget_base_errors: list[BaseException] = []
+        self._observe_topic: _AsyncTopic[Observation] = self._make_topic()
+        self._cycle_topic: _AsyncTopic[Cycle] = self._make_topic()
+        self._unknown_topic: _AsyncTopic[UnknownState] = self._make_topic()
+        self._anomaly_topic: _AsyncTopic[Anomaly] = self._make_topic()
+        self._terminal_topic: _AsyncTopic[RunResult] = self._make_topic()
+
+    def _make_topic(self) -> _AsyncTopic[Any]:
+        return _AsyncTopic(
+            self._record_suppressed_observer_error, self._schedule_fire_and_forget
+        )
+
+    def _schedule_fire_and_forget(
+        self, observer: Callable[[Any], Awaitable[None]], event: Any
+    ) -> None:
+        previous = self._last_observer_task
+
+        async def deliver() -> None:
+            if previous is not None:
+                with contextlib.suppress(BaseException):
+                    await previous
+            try:
+                await observer(event)
+            except Exception as exc:
+                self._record_suppressed_observer_error(exc)
+
+        task = asyncio.create_task(deliver())
+        self._pending_observer_tasks.add(task)
+        self._last_observer_task = task
+
+        def completed(done: asyncio.Task[None]) -> None:
+            self._pending_observer_tasks.discard(done)
+            try:
+                error = done.exception()
+            except BaseException as exc:
+                self._fire_and_forget_base_errors.append(exc)
+            else:
+                if error is not None and not isinstance(error, Exception):
+                    self._fire_and_forget_base_errors.append(error)
+
+        task.add_done_callback(completed)
+
+    async def _drain_async_observers(self) -> BaseException | None:
+        while self._pending_observer_tasks:
+            tasks = tuple(self._pending_observer_tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._pending_observer_tasks.difference_update(tasks)
+        self._last_observer_task = None
+        errors, self._fire_and_forget_base_errors = (
+            self._fire_and_forget_base_errors,
+            [],
+        )
+        if len(errors) > 1:
+            return BaseExceptionGroup("fire-and-forget observer failures", errors)
+        return errors[0] if errors else None
 
     def on_observe(
         self,
         observer: Callable[[Observation], Awaitable[None]],
         *,
+        wait: bool = False,
         suppress: bool = True,
     ) -> Callable[[], None]:
         """Register an observer invoked after each observation, before acting.
 
-        Observers are awaited in registration order. Exceptions are suppressed
-        by default; pass ``suppress=False`` to propagate an ``ObserverError``.
-        Returns an idempotent unsubscribe callable.
+        By default, the observer is scheduled fire-and-forget and exceptions
+        are suppressed. Pass ``wait=True`` to await it in registration order;
+        only waited observers may use ``suppress=False``. Returns an
+        idempotent unsubscribe callable.
         """
-        return self._observe_topic.add(observer, suppress=suppress)
+        return self._observe_topic.add(observer, wait=wait, suppress=suppress)
 
     def on_cycle(
-        self, observer: Callable[[Cycle], Awaitable[None]], *, suppress: bool = True
+        self,
+        observer: Callable[[Cycle], Awaitable[None]],
+        *,
+        wait: bool = False,
+        suppress: bool = True,
     ) -> Callable[[], None]:
         """Register an observer of finished cycles; return an unsubscribe callable.
 
         Observer exceptions are suppressed unless ``suppress`` is false.
         """
-        return self._cycle_topic.add(observer, suppress=suppress)
+        return self._cycle_topic.add(observer, wait=wait, suppress=suppress)
 
     def on_unknown(
         self,
         observer: Callable[[UnknownState], Awaitable[None]],
         *,
+        wait: bool = False,
         suppress: bool = True,
     ) -> Callable[[], None]:
         """Register an observer of the first cycle of each unknown episode.
@@ -138,25 +199,33 @@ class AsyncMachine(_MachineBase):
         Return an unsubscribe callable. Observer exceptions are suppressed
         unless ``suppress`` is false.
         """
-        return self._unknown_topic.add(observer, suppress=suppress)
+        return self._unknown_topic.add(observer, wait=wait, suppress=suppress)
 
     def on_anomaly(
-        self, observer: Callable[[Anomaly], Awaitable[None]], *, suppress: bool = True
+        self,
+        observer: Callable[[Anomaly], Awaitable[None]],
+        *,
+        wait: bool = False,
+        suppress: bool = True,
     ) -> Callable[[], None]:
         """Register an anomaly observer; return an unsubscribe callable.
 
         Observer exceptions are suppressed unless ``suppress`` is false.
         """
-        return self._anomaly_topic.add(observer, suppress=suppress)
+        return self._anomaly_topic.add(observer, wait=wait, suppress=suppress)
 
     def on_terminal(
-        self, observer: Callable[[RunResult], Awaitable[None]], *, suppress: bool = True
+        self,
+        observer: Callable[[RunResult], Awaitable[None]],
+        *,
+        wait: bool = False,
+        suppress: bool = True,
     ) -> Callable[[], None]:
         """Register an observer of returned results; return an unsubscribe callable.
 
         Observer exceptions are suppressed unless ``suppress`` is false.
         """
-        return self._terminal_topic.add(observer, suppress=suppress)
+        return self._terminal_topic.add(observer, wait=wait, suppress=suppress)
 
     async def candidates(self, world: Any, ctx: Any = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
@@ -267,13 +336,23 @@ class AsyncMachine(_MachineBase):
     async def _emit_cycle(
         self,
         record: _CycleRecord | None,
+        run: _RunState,
     ) -> None:
         """Emit one finished cycle at most once."""
         if record is None or record.emitted:
             return
         record.emitted = True
         if self._cycle_topic:
-            await self._cycle_topic.emit(record.build(self.name))
+            event = record.build(self.name)
+            state = record.observed or run.last
+            if state is None:
+                await self._cycle_topic.emit(event)
+            else:
+                runtime = self._core.runtime_snapshot(
+                    run, state, expected=run.cycle_expected
+                )
+                with _runtime_scope(runtime):
+                    await self._cycle_topic.emit(event)
 
     async def _emit_observation(
         self,
@@ -283,18 +362,22 @@ class AsyncMachine(_MachineBase):
         """Emit an observation before acting, when observed."""
         if not self._observe_topic:
             return
-        await self._observe_topic.emit(
-            Observation(
-                machine=self.name,
-                cycle=run.cycles,
-                candidates=candidates,
-                evidence={
-                    name: dict(checks) for name, checks in self._core.evidence.items()
-                },
-                expected=run.expected,
-                near_misses=self._core.near_misses(),
-            )
+        event = Observation(
+            machine=self.name,
+            cycle=run.cycles,
+            candidates=candidates,
+            evidence={
+                name: dict(checks) for name, checks in self._core.evidence.items()
+            },
+            expected=run.expected,
+            near_misses=self._core.near_misses(),
         )
+        if len(candidates) == 1:
+            runtime = self._core.runtime_snapshot(run, candidates[0])
+            with _runtime_scope(runtime):
+                await self._observe_topic.emit(event)
+        else:
+            await self._observe_topic.emit(event)
 
     async def infer(
         self,
@@ -422,8 +505,8 @@ class AsyncMachine(_MachineBase):
                 from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url)
-                unsubscribe.append(self.on_observe(bound.on_observe))
-                unsubscribe.append(self.on_cycle(bound.on_cycle))
+                unsubscribe.append(self.on_observe(bound.on_observe, wait=True))
+                unsubscribe.append(self.on_cycle(bound.on_cycle, wait=True))
             result = await self._execute(
                 world,
                 ctx,
@@ -436,10 +519,17 @@ class AsyncMachine(_MachineBase):
             await self._terminal_topic.emit(result)
             return result
         finally:
-            for remove in unsubscribe:
-                remove()
-            if bound is not None:
-                await bound.close()
+            active_error = sys.exc_info()[1]
+            try:
+                for remove in unsubscribe:
+                    remove()
+                if bound is not None:
+                    await bound.close()
+            finally:
+                error = await self._drain_async_observers()
+                if error is not None and active_error is None:
+                    self._core.fail(error)
+                    raise error
 
     async def resume(
         self,
@@ -500,8 +590,8 @@ class AsyncMachine(_MachineBase):
                 from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url)
-                unsubscribe.append(self.on_observe(bound.on_observe))
-                unsubscribe.append(self.on_cycle(bound.on_cycle))
+                unsubscribe.append(self.on_observe(bound.on_observe, wait=True))
+                unsubscribe.append(self.on_cycle(bound.on_cycle, wait=True))
             result = await self._execute(
                 world,
                 ctx,
@@ -514,10 +604,17 @@ class AsyncMachine(_MachineBase):
             await self._terminal_topic.emit(result)
             return result
         finally:
-            for remove in unsubscribe:
-                remove()
-            if bound is not None:
-                await bound.close()
+            active_error = sys.exc_info()[1]
+            try:
+                for remove in unsubscribe:
+                    remove()
+                if bound is not None:
+                    await bound.close()
+            finally:
+                error = await self._drain_async_observers()
+                if error is not None and active_error is None:
+                    self._core.fail(error)
+                    raise error
 
     async def _execute(
         self,
@@ -560,10 +657,10 @@ class AsyncMachine(_MachineBase):
                         record.observed = decision.current
                     await self._emit_observation(run, decision.candidates)
                     if decision.anomaly is not None:
-                        await self._emit_cycle(record)
+                        await self._emit_cycle(record, run)
                         raise decision.anomaly
                     if decision.unknown is not None:
-                        await self._emit_cycle(record)
+                        await self._emit_cycle(record, run)
                         if decision.unknown.cycles == 1:
                             if self._unknown_topic:
                                 await self._unknown_topic.emit(decision.unknown)
@@ -576,7 +673,7 @@ class AsyncMachine(_MachineBase):
                     core.observe_decision(run, current)
                     finished = core.pre_act(run, current, ctx, should_stop)
                     if finished is not None:
-                        await self._emit_cycle(record)
+                        await self._emit_cycle(record, run)
                         return finished
                     if core.reobserve_enabled(
                         current
@@ -588,7 +685,7 @@ class AsyncMachine(_MachineBase):
                         # budget, and restart observing at once.
                         if record is not None:
                             record.outcome = "aborted"
-                        await self._emit_cycle(record)
+                        await self._emit_cycle(record, run)
                         continue
                     core.act_guard(run, current)
                     runtime = core.runtime_snapshot(
@@ -606,7 +703,7 @@ class AsyncMachine(_MachineBase):
                             record.act_ms = (time.perf_counter() - started) * 1000
                         record.outcome = _outcome_label(outcome)
                     decision = core.act_decision(run, current, outcome)
-                    await self._emit_cycle(record)
+                    await self._emit_cycle(record, run)
                     if isinstance(decision, Paused):
                         return core.pause(decision)
                     if decision is not None:
@@ -617,7 +714,7 @@ class AsyncMachine(_MachineBase):
                     # cycle still reports, once, before the failure
                     # ends the job. An already emitted record is
                     # not repeated.
-                    await self._emit_cycle(record)
+                    await self._emit_cycle(record, run)
                     raise
             raise Anomaly("max_cycles", str(max_cycles))
         except BaseException as exc:

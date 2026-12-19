@@ -78,8 +78,8 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
     with DashboardServer(port=0) as server:
         machine = make_machine()
         reporter = DashboardReporter(machine.snapshot(), url=server.url)
-        machine.on_observe(reporter)
-        machine.on_cycle(reporter)
+        machine.on_observe(reporter, wait=True)
+        machine.on_cycle(reporter, wait=True)
         result = machine.run(
             {"stage": "form"},
             {},
@@ -128,7 +128,7 @@ def test_machine_completes_with_dashboard_dead() -> None:
         timeout=0.2,
     )
     started = time.monotonic()
-    machine.on_cycle(reporter)
+    machine.on_cycle(reporter, wait=True)
     result = machine.run({"stage": "form"}, {}, poll=0)
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
@@ -148,7 +148,7 @@ def test_callback_returns_while_server_is_slow() -> None:
     machine = make_machine()
     reporter = DashboardReporter(sender=slow_sender)
     started = time.monotonic()
-    machine.on_cycle(reporter)
+    machine.on_cycle(reporter, wait=True)
     result = machine.run({"stage": "form"}, {}, poll=0)
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
@@ -212,8 +212,8 @@ def test_async_reporter_posts_without_blocking() -> None:
         with DashboardServer(port=0) as server:
             machine = AsyncMachine("demo", states=[Loading(), Ready()])
             reporter = AsyncDashboardReporter(machine.snapshot(), url=server.url)
-            machine.on_observe(reporter)
-            machine.on_cycle(reporter)
+            machine.on_observe(reporter, wait=True)
+            machine.on_cycle(reporter, wait=True)
             result = await machine.run(
                 {"stage": "loading"},
                 {},
@@ -449,7 +449,7 @@ def test_url_only_reporter_draws_observed_graph() -> None:
     with DashboardServer(port=0) as server:
         machine = make_machine()
         reporter = DashboardReporter(url=server.url)
-        machine.on_cycle(reporter)
+        machine.on_cycle(reporter, wait=True)
         result = machine.run({"stage": "form"}, {}, poll=0)
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)
@@ -523,8 +523,8 @@ def test_on_observe_updates_dashboard_before_act() -> None:
         result: dict[str, Any] = {}
 
         def run() -> None:
-            machine.on_observe(reporter)
-            machine.on_cycle(reporter)
+            machine.on_observe(reporter, wait=True)
+            machine.on_cycle(reporter, wait=True)
             result["value"] = machine.run(
                 {"stage": "form"},
                 {},
@@ -601,9 +601,9 @@ def test_unknown_gap_keeps_the_move_from_the_last_confirmed_state() -> None:
     with DashboardServer(port=0) as server:
         machine = Machine("gap", states=[Ready(), DoneState()], unknown_grace_cycles=3)
         reporter = DashboardReporter(machine.snapshot(), url=server.url)
-        machine.on_observe(reporter)
-        machine.on_cycle(reporter)
-        machine.on_unknown(lambda episode: None)
+        machine.on_observe(reporter, wait=True)
+        machine.on_cycle(reporter, wait=True)
+        machine.on_unknown(lambda episode: None, wait=True)
         world = {"stage": "ready", "blanks": 0}
         machine.run(
             world,
@@ -646,8 +646,8 @@ def test_ambiguous_run_is_labeled_ambiguous() -> None:
     with DashboardServer(port=0) as server:
         machine = Machine("tie", states=[Left(), Right()], perpetual=True)
         reporter = DashboardReporter(machine.snapshot(), url=server.url)
-        machine.on_observe(reporter)
-        machine.on_cycle(reporter)
+        machine.on_observe(reporter, wait=True)
+        machine.on_cycle(reporter, wait=True)
         try:
             machine.run(
                 {"both": True},

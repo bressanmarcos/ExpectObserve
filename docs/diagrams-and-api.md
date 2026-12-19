@@ -68,7 +68,7 @@ each `transitions` value labels its edge.
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
 | `machine.run(world, ctx, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=None)` | Run one job. Returns `Finished` or `Paused`. `dashboard=True` watches it on the local page. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
-| `machine.on_observe(observer, *, suppress=True)`, `on_cycle(...)`, `on_unknown(...)`, `on_anomaly(...)`, `on_terminal(...)` | Register persistent observers. Each returns an idempotent unsubscribe callable. |
+| `machine.on_observe(observer, *, wait=False, suppress=True)`, `on_cycle(...)`, `on_unknown(...)`, `on_anomaly(...)`, `on_terminal(...)` | Register persistent observers. Each returns an idempotent unsubscribe callable. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
@@ -79,9 +79,10 @@ each `transitions` value labels its edge.
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
 `near_miss_max_missing`, `states`, `observed`, `evidence`,
-`run_id`. `run_id` is `None` until a call passes `dashboard`, then
-it stays for the job, including `resume()`. `Mode` is `"lenient"` or
-`"strict"`.
+`run_id`, `suppressed_observer_errors`. The latter contains suppressed
+observer `Exception`s in delivery order. `run_id` is `None` until a
+call passes `dashboard`, then it stays for the job, including
+`resume()`. `Mode` is `"lenient"` or `"strict"`.
 
 ## Observer contract
 
@@ -92,14 +93,40 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
   `run()` and `resume()` until unsubscribed.
 - Emission uses a snapshot: subscribing or unsubscribing during an
   emission affects later emissions, not the one in progress.
-  Registration requires a callable observer and a boolean `suppress`;
-  invalid values raise `TypeError`.
-- By default, `suppress=True` swallows observer `Exception`s.
-  All observers of the topic still run. With `suppress=False`,
-  failures are collected across the emission and raised as
-  `ObserverError`, caused by an `ExceptionGroup` in registration
-  order, even for a single failure. `BaseException`, including
-  cancellation, propagates immediately instead.
+  Registration requires a callable observer and boolean `wait` and
+  `suppress` options. The defaults are `wait=False, suppress=True`.
+  Valid modes are:
+  - `wait=True, suppress=True`: the observer is invoked and awaited
+    (or awaited for async machines), but its `Exception`s are reported
+    through the machine's suppressed-error channel.
+  - `wait=True, suppress=False`: the observer is invoked and awaited,
+    and failures are collected across the emission and raised as
+    `ObserverError`.
+  - `wait=False, suppress=True`: the observer is delivered
+    fire-and-forget. This is the default.
+- `wait=False, suppress=False` is invalid and raises
+  `InvalidObserverOptions`. Invalid option types or that combination
+  are options errors, not `TypeError`.
+- Waited exceptions are not lost: with `suppress=True`, all waited
+  observers of the topic still run and suppressed failures are recorded.
+  With `suppress=False`, failures are collected across the emission
+  and raised as `ObserverError`, caused by an `ExceptionGroup` in
+  registration order, even for a single failure. `BaseException`,
+  including cancellation, propagates immediately instead.
+- On `Machine`, `wait=False` uses one background daemon worker thread
+  and a thread-safe, unbounded FIFO backlog. Delivery is isolated from
+  the machine thread and captured context variables are preserved.
+  `wait=True` uses the machine thread and provides backpressure for
+  slow or stateful consumers. Unsubscribing only removes future
+  registrations: it does not cancel deliveries already scheduled.
+  Terminal paths drain the worker backlog; terminal delivery then joins
+  the already scheduled background work before the terminal call returns.
+- On `AsyncMachine`, `wait=False` schedules an independent
+  `create_task` delivery. FIFO is guaranteed only for
+  fire-and-forget-to-fire-and-forget delivery; it is not a global
+  ordering guarantee across mixed waited and FF observers.
+  `wait=True` is awaited sequentially in registration order.
+  Terminal paths drain scheduled deliveries.
 - `on_terminal` receives `Finished` or `Paused` after the last
   cycle, when a `run()` or `resume()` stretch would return a result;
   stretches ending in an earlier error emit no terminal event.
@@ -150,6 +177,8 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
 - `ResumeNotAllowed`: `resume()` without a handoff pause.
 - `ObserverError`: unsuppressed observer failures from one topic
   emission. Its cause is an `ExceptionGroup` in registration order.
+- `InvalidObserverOptions`: observer wait/suppression options are not
+  boolean or request the invalid `wait=False, suppress=False` mode.
 - `DashboardNotInstalled`: `dashboard` was set and the extra is
   not installed. The run does not start. Install with
   `pip install "expect-observe[dashboard]"`.

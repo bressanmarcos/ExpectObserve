@@ -200,7 +200,7 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
 
     with DashboardServer(port=0) as server:
         machine = make_machine()
-        machine.on_observe(on_observe, suppress=False)
+        machine.on_observe(on_observe, wait=True, suppress=False)
         machine.on_cycle(on_cycle)
         with pytest.raises(ObserverError):
             machine.run(
@@ -442,7 +442,7 @@ async def _async_cases() -> None:
             seen.append(f"cycle:{cycle.observed}")
 
         watched = AsyncMachine("demo", states=[Loading(), Ready()])
-        watched.on_observe(on_observe, suppress=False)
+        watched.on_observe(on_observe, wait=True, suppress=False)
         watched.on_cycle(on_cycle)
         with pytest.raises(ObserverError):
             await watched.run(

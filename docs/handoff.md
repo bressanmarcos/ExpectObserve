@@ -83,7 +83,10 @@ class Inbox(State):
 
 
 machine = Machine("login", states=[CodePrompt(), Inbox()])
-machine.on_terminal(lambda result: print("paused:", result.state, "needs", result.need))
+machine.on_terminal(
+    lambda result: print("paused:", result.state, "needs", result.need),
+    wait=True,
+)
 paused = machine.run(
     {"screen": "code"},
     ctx={"code": None},

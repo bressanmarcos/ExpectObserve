@@ -102,6 +102,10 @@ cycle is still open. `on_cycle` then replaces the same turn with
 the finished cycle: outcome, detector times, and errors. A
 separate thread posts batches, so a slow or missing dashboard
 never takes time from the machine and never raises into its run.
+Register the reporter callbacks with `wait=True`, as in the example
+above. Waiting for enqueue plus the reporter's own bounded queue gives
+the dashboard a complete, ordered stream and lets the machine apply
+backpressure instead of silently growing an observer backlog.
 A full queue drops the oldest record and counts the drop, shown
 on the page. `dashboard=` on `run()` builds this reporter for
 you. Use it yourself when you want to own the queue.
@@ -146,8 +150,8 @@ class Sent(State):
 server = DashboardServer(port=0).start()
 machine = Machine("demo", states=[Form(), Sent()])
 reporter = DashboardReporter(machine.snapshot(), url=server.url)
-machine.on_observe(reporter.on_observe)
-machine.on_cycle(reporter.on_cycle)
+machine.on_observe(reporter.on_observe, wait=True)
+machine.on_cycle(reporter.on_cycle, wait=True)
 result = machine.run(
     {"stage": "form"},
     ctx={},
@@ -175,7 +179,8 @@ passes the same `run_id` plus the next sequence into the reporter
 `resume()` creates, so the page still shows one execution.
 
 On `AsyncMachine`, `AsyncDashboardReporter` is the twin: register
-its async methods with `on_observe` and `on_cycle`, a separate task
+its async methods with `on_observe(..., wait=True)` and
+`on_cycle(..., wait=True)`, a separate task
 posts, and
 `await reporter.close()` flushes. It takes the same snapshot and
 the same `url`.

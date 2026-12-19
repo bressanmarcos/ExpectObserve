@@ -25,8 +25,8 @@ Run the server with ``python -m expect_observe_dashboard``, then
 report a machine::
 
     reporter = DashboardReporter(machine.snapshot())
-    machine.on_observe(reporter.on_observe)
-    machine.on_cycle(reporter.on_cycle)
+    machine.on_observe(reporter.on_observe, wait=True)
+    machine.on_cycle(reporter.on_cycle, wait=True)
     machine.run(world, ctx)
     reporter.close()
 

@@ -50,6 +50,10 @@ class ObserverError(RuntimeError):
     """
 
 
+class InvalidObserverOptions(ValueError):
+    """Observer wait and suppression options are inconsistent."""
+
+
 class MachineAlreadyRan(RuntimeError):
     """A machine was asked to run a second time.
 

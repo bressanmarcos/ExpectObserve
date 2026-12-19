@@ -33,7 +33,7 @@ class PageB(State):
 
 episodes = []
 machine = Machine("nav", states=[PageA(), PageB()])
-machine.on_unknown(episodes.append)
+machine.on_unknown(episodes.append, wait=True)
 result = machine.run({"screen": "a"}, ctx={}, poll=0)
 print(result.state, len(episodes), len(result.unknown_episodes))
 ```

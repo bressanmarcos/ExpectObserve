@@ -6,6 +6,28 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Breaking observer delivery contract:** every `on_*` registration now
+  accepts `wait=False, suppress=True` as defaults. `wait=True` invokes the
+  observer in the machine emission and provides backpressure; `wait=False`
+  is fire-and-forget. Supported combinations are `wait=True` with
+  `suppress=True` or `suppress=False`, and `wait=False` with
+  `suppress=True` only. Invalid combinations raise
+  `InvalidObserverOptions`.
+- Synchronous fire-and-forget observers run in one daemon background
+  worker thread, with a thread-safe, unbounded FIFO backlog. Cross-thread
+  delivery is isolated and captured context is preserved. Waited observers
+  run on the machine thread; use `wait=True` when delivery must complete
+  before the machine continues or for backpressure. Fire-and-forget
+  deliveries drain at the end of `run()` and `resume()`; unsubscribing
+  does not cancel deliveries already scheduled.
+- Asynchronous fire-and-forget observers are scheduled with `create_task`;
+  each task is independent, and only fire-and-forget-to-fire-and-forget
+  FIFO delivery is guaranteed. Waited async observers remain awaited
+  sequentially in registration order. Terminal shutdown drains scheduled
+  deliveries.
+- Migration: callbacks that depend on completed delivery, such as journal
+  writers and snapshot consumers, must pass `wait=True`. The dashboard
+  reporter is documented and intended to use `wait=True`.
 - **Breaking:** the machine is now an observable. Multiple
   observers register directly on `Machine` or `AsyncMachine`
   through `on_observe`, `on_cycle`, `on_unknown`, `on_anomaly`,
