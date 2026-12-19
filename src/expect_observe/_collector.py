@@ -1,74 +1,25 @@
-"""Private dispatch for the callbacks accepted by a machine stretch."""
+"""Private callback bundles for one machine stretch."""
 
-from __future__ import annotations
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from expect_observe.errors import Anomaly
+from expect_observe.types import Cycle, Observation, Paused, UnknownState
 
 
-class _Collector:
-    """Dispatch existing event callbacks without changing their delivery."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _SyncCollector:
+    observe: Callable[[Observation], None] | None = None
+    cycle: Callable[[Cycle], None] | None = None
+    unknown: Callable[[UnknownState], None] | None = None
+    anomaly: Callable[[Anomaly], None] | None = None
+    handoff: Callable[[Paused], bool] | None = None
 
-    __slots__ = ("anomaly", "cycle", "handoff", "observe", "unknown")
 
-    def __init__(
-        self,
-        anomaly: Callable[..., Any] | None,
-        handoff: Callable[..., Any] | None,
-        unknown: Callable[..., Any] | None,
-        cycle: Callable[..., Any] | None,
-        observe: Callable[..., Any] | None,
-    ) -> None:
-        """Store the callbacks registered for one run or resume stretch."""
-        self.anomaly = anomaly
-        self.handoff = handoff
-        self.unknown = unknown
-        self.cycle = cycle
-        self.observe = observe
-
-    @classmethod
-    def create(
-        cls,
-        anomaly: Callable[..., Any] | None,
-        handoff: Callable[..., Any] | None,
-        unknown: Callable[..., Any] | None,
-        cycle: Callable[..., Any] | None,
-        observe: Callable[..., Any] | None,
-    ) -> _Collector | None:
-        """Return no collector when this stretch has no callbacks."""
-        if (
-            anomaly is None
-            and handoff is None
-            and unknown is None
-            and cycle is None
-            and observe is None
-        ):
-            return None
-        return cls(anomaly, handoff, unknown, cycle, observe)
-
-    def has(self, topic: str) -> bool:
-        """Whether a callback is registered for ``topic``."""
-        return getattr(self, topic) is not None
-
-    def emit(self, topic: str, event: Any) -> Any:
-        """Invoke a registered synchronous callback, if present."""
-        callback = getattr(self, topic)
-        if callback is not None:
-            return callback(event)
-        return None
-
-    def emit_if_truthy(self, topic: str, event: Any) -> Any:
-        """Preserve callback sites that historically tested truthiness."""
-        callback = getattr(self, topic)
-        if callback:
-            return callback(event)
-        return None
-
-    async def emit_async(self, topic: str, event: Any) -> Any:
-        """Await a registered asynchronous callback, if present."""
-        callback = getattr(self, topic)
-        if callback is not None:
-            return await callback(event)
-        return None
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _AsyncCollector:
+    observe: Callable[[Observation], Awaitable[None]] | None = None
+    cycle: Callable[[Cycle], Awaitable[None]] | None = None
+    unknown: Callable[[UnknownState], Awaitable[None]] | None = None
+    anomaly: Callable[[Anomaly], None] | None = None
+    handoff: Callable[[Paused], Awaitable[bool]] | None = None

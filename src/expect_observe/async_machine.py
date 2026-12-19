@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
 
-from expect_observe._collector import _Collector
+from expect_observe._collector import _AsyncCollector
 from expect_observe.core import _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.machine import _dashboard_url, _MachineBase
@@ -207,7 +207,7 @@ class AsyncMachine(_MachineBase):
 
     async def _emit_cycle(
         self,
-        collector: _Collector | None,
+        collector: _AsyncCollector,
         record: _CycleRecord | None,
     ) -> None:
         """Hand one finished cycle to the callback, exactly once.
@@ -216,19 +216,14 @@ class AsyncMachine(_MachineBase):
         is never retried: it ends the run, loudly, instead of a
         journal silently missing cycles.
         """
-        if (
-            collector is None
-            or not collector.has("cycle")
-            or record is None
-            or record.emitted
-        ):
+        if collector.cycle is None or record is None or record.emitted:
             return
         record.emitted = True
-        await collector.emit_async("cycle", record.build(self.name))
+        await collector.cycle(record.build(self.name))
 
     async def _emit_observation(
         self,
-        collector: _Collector | None,
+        collector: _AsyncCollector,
         run: _RunState,
         candidates: tuple[StateName, ...],
     ) -> None:
@@ -240,10 +235,9 @@ class AsyncMachine(_MachineBase):
         and a callback that raises ends the run before the
         action, like ``on_cycle``.
         """
-        if collector is None or not collector.has("observe"):
+        if collector.observe is None:
             return
-        await collector.emit_async(
-            "observe",
+        await collector.observe(
             Observation(
                 machine=self.name,
                 cycle=run.cycles,
@@ -413,12 +407,12 @@ class AsyncMachine(_MachineBase):
                 from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url, on_observe, on_cycle)
-            collector = _Collector.create(
-                on_anomaly,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
+            collector = _AsyncCollector(
+                observe=bound.on_observe if bound is not None else on_observe,
+                cycle=bound.on_cycle if bound is not None else on_cycle,
+                unknown=on_unknown,
+                anomaly=on_anomaly,
+                handoff=on_handoff,
             )
             return await self._execute(
                 world,
@@ -509,12 +503,12 @@ class AsyncMachine(_MachineBase):
                 from expect_observe.watch import open_async_dashboard
 
                 bound = open_async_dashboard(self, url, on_observe, on_cycle)
-            collector = _Collector.create(
-                on_anomaly,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
+            collector = _AsyncCollector(
+                observe=bound.on_observe if bound is not None else on_observe,
+                cycle=bound.on_cycle if bound is not None else on_cycle,
+                unknown=on_unknown,
+                anomaly=on_anomaly,
+                handoff=on_handoff,
             )
             return await self._execute(
                 world,
@@ -538,7 +532,7 @@ class AsyncMachine(_MachineBase):
         max_cycles: int | None,
         should_stop: Callable[[], bool] | None,
         sleep: Callable[[float], Awaitable[None]],
-        collector: _Collector | None,
+        collector: _AsyncCollector,
         run: _RunState,
     ) -> RunResult:
         """Async loop: collect evidence, act, callback, sleep.
@@ -557,7 +551,7 @@ class AsyncMachine(_MachineBase):
                 run.cycles += 1
                 record = (
                     _CycleRecord(cycle=run.cycles, expected=run.expected)
-                    if collector is not None and collector.has("cycle")
+                    if collector.cycle is not None
                     else None
                 )
                 try:
@@ -573,14 +567,14 @@ class AsyncMachine(_MachineBase):
                     await self._emit_observation(collector, run, decision.candidates)
                     if decision.anomaly is not None:
                         await self._emit_cycle(collector, record)
-                        if collector is not None:
-                            collector.emit_if_truthy("anomaly", decision.anomaly)
+                        if collector.anomaly:
+                            collector.anomaly(decision.anomaly)
                         raise decision.anomaly
                     if decision.unknown is not None:
                         await self._emit_cycle(collector, record)
                         if decision.unknown.cycles == 1:
-                            if collector is not None and collector.has("unknown"):
-                                await collector.emit_async("unknown", decision.unknown)
+                            if collector.unknown is not None:
+                                await collector.unknown(decision.unknown)
                             else:
                                 logger.warning("%s", decision.unknown.message)
                         await sleep(poll)
@@ -622,10 +616,8 @@ class AsyncMachine(_MachineBase):
                     decision = core.act_decision(run, current, outcome)
                     await self._emit_cycle(collector, record)
                     if isinstance(decision, Paused):
-                        if (
-                            collector is not None
-                            and collector.has("handoff")
-                            and await collector.emit_async("handoff", decision)
+                        if collector.handoff is not None and await collector.handoff(
+                            decision
                         ):
                             core.handoff_resolved(run)
                             continue

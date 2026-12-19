@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Self, cast
 
-from expect_observe._collector import _Collector
+from expect_observe._collector import _SyncCollector
 from expect_observe.core import _Core, _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.runtime import Runtime, _runtime_scope
@@ -490,7 +490,7 @@ class Machine(_MachineBase):
 
     def _emit_cycle(
         self,
-        collector: _Collector | None,
+        collector: _SyncCollector,
         record: _CycleRecord | None,
     ) -> None:
         """Hand one finished cycle to the callback, exactly once.
@@ -500,19 +500,14 @@ class Machine(_MachineBase):
         journal silently missing cycles. A job that ends this way
         cannot resume, like any other failure inside the loop.
         """
-        if (
-            collector is None
-            or not collector.has("cycle")
-            or record is None
-            or record.emitted
-        ):
+        if collector.cycle is None or record is None or record.emitted:
             return
         record.emitted = True
-        collector.emit("cycle", record.build(self.name))
+        collector.cycle(record.build(self.name))
 
     def _emit_observation(
         self,
-        collector: _Collector | None,
+        collector: _SyncCollector,
         run: _RunState,
         candidates: tuple[StateName, ...],
     ) -> None:
@@ -527,10 +522,9 @@ class Machine(_MachineBase):
         loudly, and the action never runs on a cycle whose
         observation could not be reported.
         """
-        if collector is None or not collector.has("observe"):
+        if collector.observe is None:
             return
-        collector.emit(
-            "observe",
+        collector.observe(
             Observation(
                 machine=self.name,
                 cycle=run.cycles,
@@ -795,12 +789,12 @@ class Machine(_MachineBase):
                 from expect_observe.watch import open_sync_dashboard
 
                 bound = open_sync_dashboard(self, url, on_observe, on_cycle)
-            collector = _Collector.create(
-                on_anomaly,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
+            collector = _SyncCollector(
+                observe=bound.on_observe if bound is not None else on_observe,
+                cycle=bound.on_cycle if bound is not None else on_cycle,
+                unknown=on_unknown,
+                anomaly=on_anomaly,
+                handoff=on_handoff,
             )
             return self._execute(
                 world,
@@ -911,12 +905,12 @@ class Machine(_MachineBase):
                 from expect_observe.watch import open_sync_dashboard
 
                 bound = open_sync_dashboard(self, url, on_observe, on_cycle)
-            collector = _Collector.create(
-                on_anomaly,
-                on_handoff,
-                on_unknown,
-                bound.on_cycle if bound is not None else on_cycle,
-                bound.on_observe if bound is not None else on_observe,
+            collector = _SyncCollector(
+                observe=bound.on_observe if bound is not None else on_observe,
+                cycle=bound.on_cycle if bound is not None else on_cycle,
+                unknown=on_unknown,
+                anomaly=on_anomaly,
+                handoff=on_handoff,
             )
             return self._execute(
                 world,
@@ -940,7 +934,7 @@ class Machine(_MachineBase):
         max_cycles: int | None,
         should_stop: Callable[[], bool] | None,
         sleep: Callable[[float], None],
-        collector: _Collector | None,
+        collector: _SyncCollector,
         run: _RunState,
     ) -> RunResult:
         """Sync loop: collect evidence, act, callback, sleep.
@@ -958,7 +952,7 @@ class Machine(_MachineBase):
                 run.cycles += 1
                 record = (
                     _CycleRecord(cycle=run.cycles, expected=run.expected)
-                    if collector is not None and collector.has("cycle")
+                    if collector.cycle is not None
                     else None
                 )
                 try:
@@ -974,14 +968,14 @@ class Machine(_MachineBase):
                     self._emit_observation(collector, run, decision.candidates)
                     if decision.anomaly is not None:
                         self._emit_cycle(collector, record)
-                        if collector is not None:
-                            collector.emit_if_truthy("anomaly", decision.anomaly)
+                        if collector.anomaly:
+                            collector.anomaly(decision.anomaly)
                         raise decision.anomaly
                     if decision.unknown is not None:
                         self._emit_cycle(collector, record)
                         if decision.unknown.cycles == 1:
-                            if collector is not None and collector.has("unknown"):
-                                collector.emit("unknown", decision.unknown)
+                            if collector.unknown is not None:
+                                collector.unknown(decision.unknown)
                             else:
                                 logger.warning("%s", decision.unknown.message)
                         sleep(poll)
@@ -1021,10 +1015,8 @@ class Machine(_MachineBase):
                     decision = core.act_decision(run, current, outcome)
                     self._emit_cycle(collector, record)
                     if isinstance(decision, Paused):
-                        if (
-                            collector is not None
-                            and collector.has("handoff")
-                            and collector.emit("handoff", decision)
+                        if collector.handoff is not None and collector.handoff(
+                            decision
                         ):
                             core.handoff_resolved(run)
                             continue
