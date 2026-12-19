@@ -10,7 +10,11 @@ from typing import Any, Self, cast
 
 from expect_observe.core import _Core, _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
-from expect_observe.observers import _SyncDeliveryQueue, _SyncTopic
+from expect_observe.observers import (
+    _raise_cleanup_errors,
+    _SyncDeliveryQueue,
+    _SyncTopic,
+)
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import State, _detect_arity, _StateDefinition
 from expect_observe.types import (
@@ -417,15 +421,12 @@ class Machine(_MachineBase):
             )
         self._sync_delivery_queue.submit(observer, event)
 
-    def _drain_sync_observers(self, active_error: BaseException | None) -> None:
+    def _drain_sync_observers(self) -> BaseException | None:
         queue = self._sync_delivery_queue
         if queue is None:
-            return
+            return None
         self._sync_delivery_queue = None
-        error = queue.close()
-        if error is not None and active_error is None:
-            self._core.fail(error)
-            raise error
+        return queue.close()
 
     def on_observe(
         self,
@@ -841,11 +842,20 @@ class Machine(_MachineBase):
             return result
         finally:
             active_error = sys.exc_info()[1]
+            cleanup_errors: list[BaseException] = []
             for remove in unsubscribe:
                 remove()
             if bound is not None:
-                bound.close()
-            self._drain_sync_observers(active_error)
+                try:
+                    bound.close()
+                except BaseException as exc:
+                    cleanup_errors.append(exc)
+            error = self._drain_sync_observers()
+            if error is not None:
+                cleanup_errors.append(error)
+            if active_error is None and cleanup_errors:
+                self._core.fail(cleanup_errors[0])
+            _raise_cleanup_errors(active_error, cleanup_errors)
 
     def resume(
         self,
@@ -933,11 +943,20 @@ class Machine(_MachineBase):
             return result
         finally:
             active_error = sys.exc_info()[1]
+            cleanup_errors: list[BaseException] = []
             for remove in unsubscribe:
                 remove()
             if bound is not None:
-                bound.close()
-            self._drain_sync_observers(active_error)
+                try:
+                    bound.close()
+                except BaseException as exc:
+                    cleanup_errors.append(exc)
+            error = self._drain_sync_observers()
+            if error is not None:
+                cleanup_errors.append(error)
+            if active_error is None and cleanup_errors:
+                self._core.fail(cleanup_errors[0])
+            _raise_cleanup_errors(active_error, cleanup_errors)
 
     def _execute(
         self,

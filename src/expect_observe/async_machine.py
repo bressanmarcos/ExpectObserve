@@ -12,7 +12,7 @@ from typing import Any, cast
 from expect_observe.core import _CycleRecord, _RunState
 from expect_observe.errors import Anomaly
 from expect_observe.machine import _dashboard_url, _MachineBase
-from expect_observe.observers import _AsyncTopic
+from expect_observe.observers import _AsyncTopic, _raise_cleanup_errors
 from expect_observe.runtime import Runtime, _runtime_scope
 from expect_observe.state import AsyncState, _detect_arity
 from expect_observe.types import (
@@ -127,6 +127,8 @@ class AsyncMachine(_MachineBase):
                 await observer(event)
             except Exception as exc:
                 self._record_suppressed_observer_error(exc)
+            except BaseException as exc:
+                self._fire_and_forget_base_errors.append(exc)
 
         task = asyncio.create_task(deliver())
         self._pending_observer_tasks.add(task)
@@ -154,9 +156,9 @@ class AsyncMachine(_MachineBase):
             self._fire_and_forget_base_errors,
             [],
         )
-        if len(errors) > 1:
+        if errors:
             return BaseExceptionGroup("fire-and-forget observer failures", errors)
-        return errors[0] if errors else None
+        return None
 
     def on_observe(
         self,
@@ -167,10 +169,12 @@ class AsyncMachine(_MachineBase):
     ) -> Callable[[], None]:
         """Register an observer invoked after each observation, before acting.
 
-        By default, the observer is scheduled fire-and-forget and exceptions
-        are suppressed. Pass ``wait=True`` to await it in registration order;
-        only waited observers may use ``suppress=False``. Returns an
-        idempotent unsubscribe callable.
+        Delivery defaults to ``wait=False, suppress=True``. The valid modes
+        are waited and suppressed, waited and unsuppressed, or fire-and-forget
+        and suppressed. ``wait=False, suppress=False`` is rejected during
+        registration. Fire-and-forget exceptions are recorded, and its
+        ``BaseException`` failures are surfaced as a ``BaseExceptionGroup``
+        when ``run()`` or ``resume()`` drains pending observers.
         """
         return self._observe_topic.add(observer, wait=wait, suppress=suppress)
 
@@ -181,9 +185,12 @@ class AsyncMachine(_MachineBase):
         wait: bool = False,
         suppress: bool = True,
     ) -> Callable[[], None]:
-        """Register an observer of finished cycles; return an unsubscribe callable.
+        """Register an observer of finished cycles.
 
-        Observer exceptions are suppressed unless ``suppress`` is false.
+        Defaults are ``wait=False, suppress=True``. The valid modes are waited
+        and suppressed, waited and unsuppressed, or fire-and-forget and
+        suppressed; ``wait=False, suppress=False`` is rejected. Fire-and-forget
+        deliveries drain at the end of ``run()`` or ``resume()``.
         """
         return self._cycle_topic.add(observer, wait=wait, suppress=suppress)
 
@@ -196,8 +203,10 @@ class AsyncMachine(_MachineBase):
     ) -> Callable[[], None]:
         """Register an observer of the first cycle of each unknown episode.
 
-        Return an unsubscribe callable. Observer exceptions are suppressed
-        unless ``suppress`` is false.
+        Defaults are ``wait=False, suppress=True``. The valid modes are waited
+        and suppressed, waited and unsuppressed, or fire-and-forget and
+        suppressed; ``wait=False, suppress=False`` is rejected. Fire-and-forget
+        deliveries drain at the end of ``run()`` or ``resume()``.
         """
         return self._unknown_topic.add(observer, wait=wait, suppress=suppress)
 
@@ -208,9 +217,12 @@ class AsyncMachine(_MachineBase):
         wait: bool = False,
         suppress: bool = True,
     ) -> Callable[[], None]:
-        """Register an anomaly observer; return an unsubscribe callable.
+        """Register an anomaly observer.
 
-        Observer exceptions are suppressed unless ``suppress`` is false.
+        Defaults are ``wait=False, suppress=True``. The valid modes are waited
+        and suppressed, waited and unsuppressed, or fire-and-forget and
+        suppressed; ``wait=False, suppress=False`` is rejected. Fire-and-forget
+        deliveries drain at the end of ``run()`` or ``resume()``.
         """
         return self._anomaly_topic.add(observer, wait=wait, suppress=suppress)
 
@@ -221,9 +233,12 @@ class AsyncMachine(_MachineBase):
         wait: bool = False,
         suppress: bool = True,
     ) -> Callable[[], None]:
-        """Register an observer of returned results; return an unsubscribe callable.
+        """Register an observer of returned results.
 
-        Observer exceptions are suppressed unless ``suppress`` is false.
+        Defaults are ``wait=False, suppress=True``. The valid modes are waited
+        and suppressed, waited and unsuppressed, or fire-and-forget and
+        suppressed; ``wait=False, suppress=False`` is rejected. Fire-and-forget
+        deliveries drain at the end of ``run()`` or ``resume()``.
         """
         return self._terminal_topic.add(observer, wait=wait, suppress=suppress)
 
@@ -520,16 +535,22 @@ class AsyncMachine(_MachineBase):
             return result
         finally:
             active_error = sys.exc_info()[1]
+            cleanup_errors: list[BaseException] = []
             try:
                 for remove in unsubscribe:
                     remove()
                 if bound is not None:
-                    await bound.close()
+                    try:
+                        await bound.close()
+                    except BaseException as exc:
+                        cleanup_errors.append(exc)
             finally:
                 error = await self._drain_async_observers()
-                if error is not None and active_error is None:
-                    self._core.fail(error)
-                    raise error
+                if error is not None:
+                    cleanup_errors.append(error)
+            if active_error is None and cleanup_errors:
+                self._core.fail(cleanup_errors[0])
+            _raise_cleanup_errors(active_error, cleanup_errors)
 
     async def resume(
         self,
@@ -605,16 +626,22 @@ class AsyncMachine(_MachineBase):
             return result
         finally:
             active_error = sys.exc_info()[1]
+            cleanup_errors: list[BaseException] = []
             try:
                 for remove in unsubscribe:
                     remove()
                 if bound is not None:
-                    await bound.close()
+                    try:
+                        await bound.close()
+                    except BaseException as exc:
+                        cleanup_errors.append(exc)
             finally:
                 error = await self._drain_async_observers()
-                if error is not None and active_error is None:
-                    self._core.fail(error)
-                    raise error
+                if error is not None:
+                    cleanup_errors.append(error)
+            if active_error is None and cleanup_errors:
+                self._core.fail(cleanup_errors[0])
+            _raise_cleanup_errors(active_error, cleanup_errors)
 
     async def _execute(
         self,

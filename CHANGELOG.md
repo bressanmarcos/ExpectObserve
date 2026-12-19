@@ -24,7 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   each task is independent, and only fire-and-forget-to-fire-and-forget
   FIFO delivery is guaranteed. Waited async observers remain awaited
   sequentially in registration order. Terminal shutdown drains scheduled
-  deliveries.
+  deliveries. Fire-and-forget `Exception`s are suppressed and recorded;
+  `BaseException`s are retained and surfaced at drain in a
+  `BaseExceptionGroup`, chained to any active run error.
 - Migration: callbacks that depend on completed delivery, such as journal
   writers and snapshot consumers, must pass `wait=True`. The dashboard
   reporter is documented and intended to use `wait=True`.

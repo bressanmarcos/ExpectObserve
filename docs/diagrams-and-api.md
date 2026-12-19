@@ -111,8 +111,13 @@ call passes `dashboard`, then it stays for the job, including
   observers of the topic still run and suppressed failures are recorded.
   With `suppress=False`, failures are collected across the emission
   and raised as `ObserverError`, caused by an `ExceptionGroup` in
-  registration order, even for a single failure. `BaseException`,
-  including cancellation, propagates immediately instead.
+  registration order, even for a single failure. A waited observer's
+  `BaseException`, including cancellation, propagates immediately.
+- A fire-and-forget observer's `Exception` is suppressed and recorded.
+  A fire-and-forget `BaseException` is retained and raised as a
+  `BaseExceptionGroup` during the end-of-run drain. If the run is already
+  raising, its original exception remains primary and the observer failure
+  is chained as its cause.
 - On `Machine`, `wait=False` uses one background daemon worker thread
   and a thread-safe, unbounded FIFO backlog. Delivery is isolated from
   the machine thread and captured context variables are preserved.

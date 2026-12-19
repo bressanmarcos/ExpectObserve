@@ -236,6 +236,98 @@ def test_async_fire_and_forget_drain_does_not_mask_run_anomaly() -> None:
     asyncio.run(scenario())
 
 
+def test_sync_fire_and_forget_base_exception_surfaces_at_drain() -> None:
+    machine = _sync_machine()
+
+    def interrupt(_event) -> None:
+        raise KeyboardInterrupt("observer interrupted")
+
+    machine.on_terminal(interrupt)
+    with pytest.raises(BaseExceptionGroup) as raised:
+        machine.run({"state": "start"}, {}, poll=0)
+
+    assert len(raised.value.exceptions) == 1
+    assert isinstance(raised.value.exceptions[0], KeyboardInterrupt)
+
+
+def test_sync_fire_and_forget_base_exception_does_not_mask_anomaly() -> None:
+    class NeverMatches(State):
+        name = "never"
+        final = True
+
+        def detect(self, world):
+            return False
+
+    machine = Machine(
+        "sync-anomaly-drain", states=[NeverMatches()], unknown_grace_cycles=0
+    )
+    delivered: list[str] = []
+
+    def interrupt(_anomaly) -> None:
+        delivered.append("started")
+        raise SystemExit("observer exited")
+
+    machine.on_anomaly(interrupt)
+    with pytest.raises(Anomaly) as raised:
+        machine.run({}, {}, poll=0)
+
+    assert raised.value.kind == "unknown"
+    assert isinstance(raised.value.__cause__, BaseExceptionGroup)
+    assert isinstance(raised.value.__cause__.exceptions[0], BaseExceptionGroup)
+    assert isinstance(raised.value.__cause__.exceptions[0].exceptions[0], SystemExit)
+    assert delivered == ["started"]
+
+
+def test_async_fire_and_forget_base_exception_surfaces_at_drain() -> None:
+    async def scenario() -> None:
+        machine = _async_machine()
+
+        async def interrupt(_event) -> None:
+            raise KeyboardInterrupt("observer interrupted")
+
+        machine.on_terminal(interrupt)
+        with pytest.raises(BaseExceptionGroup) as raised:
+            await machine.run({"state": "start"}, {}, poll=0)
+
+        assert len(raised.value.exceptions) == 1
+        assert isinstance(raised.value.exceptions[0], KeyboardInterrupt)
+
+    asyncio.run(scenario())
+
+
+def test_async_fire_and_forget_base_exception_does_not_mask_anomaly() -> None:
+    async def scenario() -> None:
+        class NeverMatches(AsyncState):
+            name = "never"
+            final = True
+
+            async def detect(self, world):
+                return False
+
+        machine = AsyncMachine(
+            "async-anomaly-drain", states=[NeverMatches()], unknown_grace_cycles=0
+        )
+        delivered: list[str] = []
+
+        async def interrupt(_anomaly) -> None:
+            delivered.append("started")
+            raise SystemExit("observer exited")
+
+        machine.on_anomaly(interrupt)
+        with pytest.raises(Anomaly) as raised:
+            await machine.run({}, {}, poll=0)
+
+        assert raised.value.kind == "unknown"
+        assert isinstance(raised.value.__cause__, BaseExceptionGroup)
+        assert isinstance(raised.value.__cause__.exceptions[0], BaseExceptionGroup)
+        assert isinstance(
+            raised.value.__cause__.exceptions[0].exceptions[0], SystemExit
+        )
+        assert delivered == ["started"]
+
+    asyncio.run(scenario())
+
+
 def test_sync_fire_and_forget_uses_fifo_worker_and_captures_context() -> None:
     marker = contextvars.ContextVar("observer-marker", default="unset")
     delivered: list[tuple[str, str, int]] = []
@@ -343,6 +435,92 @@ def test_sync_dashboard_observers_are_registered_as_waited(monkeypatch) -> None:
     )
     _assert_dashboard_registration_waited(registrations, dashboard.on_observe)
     _assert_dashboard_registration_waited(cycle_registrations, dashboard.on_cycle)
+
+
+def test_sync_dashboard_close_failure_still_drains_observers(monkeypatch) -> None:
+    import expect_observe.machine as machine_module
+    import expect_observe.watch as watch_module
+
+    delivered = threading.Event()
+
+    class FakeDashboard:
+        def on_observe(self, _event) -> None:
+            pass
+
+        def on_cycle(self, _event) -> None:
+            pass
+
+        def close(self) -> None:
+            raise RuntimeError("close failed")
+
+    dashboard = FakeDashboard()
+    monkeypatch.setattr(
+        machine_module, "_dashboard_url", lambda _target: "http://local"
+    )
+    monkeypatch.setattr(
+        watch_module, "open_sync_dashboard", lambda _machine, _url: dashboard
+    )
+    machine = _sync_machine()
+    machine.on_cycle(lambda _cycle: delivered.set())
+
+    with pytest.raises(RuntimeError, match="close failed"):
+        machine.run({"state": "start"}, {}, poll=0, dashboard=True)
+
+    assert delivered.is_set()
+    assert not any(
+        thread.name == "expect-observe-observers" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
+
+
+def test_sync_dashboard_close_failure_does_not_mask_anomaly(monkeypatch) -> None:
+    import expect_observe.machine as machine_module
+    import expect_observe.watch as watch_module
+
+    delivered = threading.Event()
+
+    class NeverMatches(State):
+        name = "never"
+        final = True
+
+        def detect(self, world):
+            return False
+
+    class FakeDashboard:
+        def on_observe(self, _event) -> None:
+            pass
+
+        def on_cycle(self, _event) -> None:
+            pass
+
+        def close(self) -> None:
+            raise RuntimeError("close failed")
+
+    dashboard = FakeDashboard()
+    monkeypatch.setattr(
+        machine_module, "_dashboard_url", lambda _target: "http://local"
+    )
+    monkeypatch.setattr(
+        watch_module, "open_sync_dashboard", lambda _machine, _url: dashboard
+    )
+    machine = Machine(
+        "dashboard-anomaly-drain",
+        states=[NeverMatches()],
+        unknown_grace_cycles=0,
+    )
+    machine.on_cycle(lambda _cycle: delivered.set())
+
+    with pytest.raises(Anomaly) as raised:
+        machine.run({}, {}, poll=0, dashboard=True)
+
+    assert raised.value.kind == "unknown"
+    assert delivered.is_set()
+    assert isinstance(raised.value.__cause__, BaseExceptionGroup)
+    assert isinstance(raised.value.__cause__.exceptions[0], RuntimeError)
+    assert not any(
+        thread.name == "expect-observe-observers" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
 
 
 def test_async_dashboard_observers_are_registered_as_waited(monkeypatch) -> None:

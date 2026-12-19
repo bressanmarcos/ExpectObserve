@@ -184,6 +184,25 @@ class _SyncDeliveryQueue(Generic[_Delivery]):
             thread.join()
             self._thread = None
             errors, self._fatal_errors = self._fatal_errors, []
-            if len(errors) > 1:
+            if errors:
                 return BaseExceptionGroup("fire-and-forget observer failures", errors)
-            return errors[0] if errors else None
+            return None
+
+
+def _raise_cleanup_errors(
+    active_error: BaseException | None,
+    cleanup_errors: list[BaseException],
+) -> None:
+    """Keep an active run error primary while retaining cleanup errors."""
+    if active_error is not None:
+        if cleanup_errors:
+            raise active_error from BaseExceptionGroup(
+                "observer and dashboard cleanup failures", cleanup_errors
+            )
+        return
+    if len(cleanup_errors) == 1:
+        raise cleanup_errors[0]
+    if cleanup_errors:
+        raise BaseExceptionGroup(
+            "observer and dashboard cleanup failures", cleanup_errors
+        )

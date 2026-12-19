@@ -251,6 +251,12 @@ consumers that require completed delivery and backpressure. The valid
 wait/suppress combinations are `wait=True` with either suppression
 mode, or `wait=False, suppress=True`; `wait=False, suppress=False`
 raises `InvalidObserverOptions`.
+Fire-and-forget `Exception`s are suppressed and recorded. A
+fire-and-forget `BaseException` is retained and surfaced as a
+`BaseExceptionGroup` during the drain; if a run error is already in
+flight, it remains primary and the observer failure is chained to it.
+Unsubscribing removes future registrations but does not cancel
+deliveries already queued.
 
 ## Examples
 
