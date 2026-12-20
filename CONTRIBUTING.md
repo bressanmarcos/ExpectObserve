@@ -12,15 +12,22 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/bressanmarcos/ExpectObserve.git ExpectObserve
 cd ExpectObserve
-uv sync
-uv run pytest
+make sync
+make test
 ```
 
-`uv sync` creates the virtual environment and installs the dev group:
-pytest, ruff, ty, and Playwright. The repository is a uv workspace with two
-distributions: the core, `expect-observe`, at the root, and the
-dashboard, `expect-observe-dashboard`, with its project files
-and package under `src/`.
+The [Makefile](Makefile) wraps every uv command this guide uses.
+`make sync` runs `uv sync`, which creates the virtual environment
+and installs the dev group, pytest, ruff, ty, and Playwright, then
+installs the Chromium the browser tests drive. The repository is a uv workspace with two
+distributions, each in its own folder with its own
+`pyproject.toml` and `src/`: the core in `packages/expect-observe`
+and the dashboard in `packages/expect-observe-dashboard`. The root
+`pyproject.toml` is the workspace only: the dev group and the
+ruff and pytest settings. `README.md` and `LICENSE` live only at the
+root. Both packages read the root README through the metadata hook
+in each package's `hatch_build.py`, two identical files, and each
+sdist copies both files in at build time.
 Both install editable, so tests import the dashboard from its own
 package. The framework itself has no runtime dependencies, and it
 should stay that way; the dashboard depends on the core, never the
@@ -30,14 +37,21 @@ both while the base install stays small.
 
 ## Checks
 
-All four must pass before a change is ready:
+`make check` runs all of them, and all must pass before a change
+is ready:
 
 ```bash
-uv run ruff check .         # lint
-uv run ruff format --check . # formatting, run without --check to fix
-uv run ty check             # type check
-uv run pytest               # tests
+make check      # lint, typecheck, test, in that order
+make lint       # uv run ruff check . and ruff format --check .
+make typecheck  # uv run ty check
+make test       # uv run pytest
+make format     # apply formatting and lint fixes
+make examples   # run every example program
+make dashboard  # serve the dashboard to watch a local run
 ```
+
+Call the uv command directly to pass arguments, for example
+`uv run pytest tests/test_handoff.py -k resume`.
 
 CI runs the same commands on Python 3.11, 3.12, and 3.13 for every push and
 pull request.
@@ -105,12 +119,12 @@ def test_loading_reaches_ready() -> None:
 ```
 
 State classes sit at module level and a thin builder assembles the
-machine, in tests as in user code. A machine carries one job, so
-a test that needs another job calls the builder again. A handoff
-pause is the one continuation: ``resume()`` picks the same job up
+machine, in tests as in user code. A machine carries one execution, so
+a test that needs another execution calls the builder again. A handoff
+pause is the one continuation: ``resume()`` picks the same execution up
 on the same instances. New behavior needs
 a test in this style: arrange the fake page, run the machine or
-call `observe()` directly (`infer()` is its alias), and assert the
+call `observe()` directly, and assert the
 observed state, the recorded transitions, or the `Anomaly` kind.
 
 ## Example: named evidence in a detector
@@ -173,13 +187,13 @@ description and mark the commit with `!`.
 Releases are manual, by tag, and publish both distributions at the
 same version:
 
-1. Bump the version in the root `pyproject.toml`,
-   `src/expect_observe/__init__.py`, and
-   `src/pyproject.toml`, move the changelog
+1. Bump the version in `packages/expect-observe/pyproject.toml`,
+   `packages/expect-observe/src/expect_observe/__init__.py`, and
+   `packages/expect-observe-dashboard/pyproject.toml`, move the changelog
    Unreleased section under the new version, and update the
    same-minor pins: the core `dashboard` extra and the dashboard
    dependency on the core.
-2. Run `make check` and `uv build --all-packages`, and inspect
+2. Run `make check` and `make build`, and inspect
    both wheels: core without dashboard files, dashboard with its
    assets.
 3. Push the release commit, then push an annotated `vX.Y.Z` tag.

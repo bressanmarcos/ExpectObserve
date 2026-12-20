@@ -200,10 +200,10 @@ cycle, and gone when the call returns. Its fields:
 
 - `state`: the state whose `detect()` or `act()` is running.
 - `previous`: the last observed state before it, or `None` at the
-  start of a job.
+  start of an execution.
 - `expected`: destinations the last action expected, empty when
   nothing was expected.
-- `cycle`: cycle number in this stretch of the job, from 1.
+- `cycle`: cycle number in this stretch of the execution, from 1.
 - `acts_in_state`: actions started in the current stay, the
   running one included inside `act()`.
 - `seconds_in_state`: seconds since the transition into the state.
@@ -299,11 +299,12 @@ log by construction.
 Its fields:
 
 - `machine`, `cycle`: which machine, and the turn number in this
-  stretch of the job, from 1. `resume()` renumbers.
+  stretch of the execution, from 1. `resume()` renumbers.
 - `observed`: the confirmed state, or `None` when none was
   confirmed, as on an unknown or ambiguous turn.
-- `candidates`: every state whose `detect()` matched, before
-  priority, history, and expectation broke the tie.
+- `matched`: every state whose `detect()` matched, before
+  priority, history, and expectation broke the tie. A state that
+  lost the tie is still here, unlike `Observation.candidates`.
 - `evidence`: named checks from every state at observation. The
   check that failed by one condition names itself, including on
   the turn that went unknown.
@@ -324,7 +325,7 @@ Its fields:
 
 The sequence of `evidence` and `expected` lines is enough to
 replay the observation decision offline, in a test, without the
-world: which candidates matched, what was expected, and what was
+world: which states matched, what was expected, and what was
 observed are all in the record. There is no replay function; the
 recorded data is the format, and the caller builds the replay its
 tests need.

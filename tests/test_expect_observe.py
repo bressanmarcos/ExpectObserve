@@ -95,36 +95,26 @@ def test_run_confirms_each_state() -> None:
 def test_unknown_is_anomaly() -> None:
     m = build()
     with pytest.raises(Anomaly) as excinfo:
-        m.infer(FakePage("zzz"))
+        m.observe(FakePage("zzz"))
     assert excinfo.value.kind == "unknown"
 
 
 def test_ambiguous_without_history() -> None:
     m = build()
     with pytest.raises(Anomaly) as excinfo:
-        m.infer(FakePage("ab"))
+        m.observe(FakePage("ab"))
     assert excinfo.value.kind == "ambiguous"
 
 
 def test_history_disambiguates() -> None:
     m = build()
-    assert m.infer(FakePage("ab"), last="a", expected="b") == "b"
+    assert m.observe(FakePage("ab"), last="a", expected="b") == "b"
 
 
 def test_observe_returns_the_observed_state() -> None:
     m = build()
     assert m.observe(FakePage("a")) == "a"
     assert m.observe(FakePage("ab"), last="a", expected="b") == "b"
-
-
-def test_observe_and_infer_agree() -> None:
-    # infer() stays as a compatibility alias of observe().
-    m = build()
-    for screen in ("a", "b", "c"):
-        assert m.observe(FakePage(screen)) == m.infer(FakePage(screen))
-    assert m.observe(FakePage("ab"), last="a", expected="b") == m.infer(
-        FakePage("ab"), last="a", expected="b"
-    )
 
 
 def test_observe_unknown_and_ambiguous_are_anomalies() -> None:
@@ -155,7 +145,7 @@ def test_detect_with_ctx_is_mealy() -> None:
     # Same page, different state depending on the history in ctx.
     m = Machine("mealy", states=[Before(), After()])
     page = FakePage("screen")
-    assert m.candidates(page, {"done": False}) == ["before"]
+    assert m.matched(page, {"done": False}) == ["before"]
     assert m.run(page, {"done": False}, poll=0) == Finished("after")
 
 

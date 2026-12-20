@@ -40,7 +40,7 @@ It prints `open`. The pieces:
 - `act(world, ctx)` does the work.
 - `transitions` declares where this state can go, with a label per
   target for diagrams.
-- `final = True` ends the job when the state is observed.
+- `final = True` ends the execution when the state is observed.
 
 ## What act() returns
 
@@ -84,7 +84,7 @@ print(machine.run(world, ctx={}, poll=0).state)
 | `Expect("inbox", "error")` | A branch: either destination confirms. `Expect("inbox") \| Expect("error")` is the same value. |
 | `Stay()` | Sugar for `Expect(current_state)`: I expect to still be here, with the tie-breaking bias and self-edge that implies. |
 | `None`, or no return | Nothing is expected. The action was self-contained, and any destination is accepted. Closing a popup is this case. |
-| `Done()` | My work is finished. In a handoff state it pauses, see [Pause for a human](handoff.md). Elsewhere it ends the job. |
+| `Done()` | My work is finished. In a handoff state it pauses, see [Pause for a human](handoff.md). Elsewhere it ends the execution. |
 
 A login is a branch, so the expectation names both destinations:
 
@@ -144,7 +144,7 @@ the tie. When no tie-break closes it, the machine raises an
 `ambiguous` anomaly instead of guessing. See
 [When nothing matches](unknown-and-guards.md).
 
-## One machine, one job
+## One machine, one execution
 
 ```python
 from expect_observe import Machine, MachineAlreadyRan, State
@@ -171,8 +171,8 @@ except MachineAlreadyRan:
 print(build_machine().run(None, ctx={}, poll=0).state)
 ```
 
-A builder function assembles a fresh machine per job. What earlier
-jobs learned survives in the store, not in the machine. See
+A builder function assembles a fresh machine per execution. What earlier
+executions learned survives in the store, not in the machine. See
 [the store](unknown-and-guards.md#the-store).
 
 Next: [Evidence and context](evidence-and-context.md).

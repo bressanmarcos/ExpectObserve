@@ -56,7 +56,7 @@ def test_higher_priority_wins_over_state_matching_beside_it() -> None:
     """Both detects match; higher priority is the observed state."""
     machine = Machine("job", states=[Working(), HigherPriority(), Done()])
     world = {"phase": "working", "interrupt": True}
-    assert machine.candidates(world) == ["working", "higher_priority"]
+    assert machine.matched(world) == ["working", "higher_priority"]
     assert machine.observe(world) == "higher_priority"
     result = machine.run(world, ctx={}, poll=0)
     assert result.state == "done"

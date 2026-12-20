@@ -42,9 +42,9 @@ print(machine.resume(page, ctx, poll=0).state)
 
 - `handoff = True` plus a declared `need`: `Done()` here pauses
   instead of ending.
-- `run()` returns `Paused(state, need)`. `Finished` means the job
+- `run()` returns `Paused(state, need)`. `Finished` means the execution
   ended. The result type tells you which happened.
-- Supply what is needed, then `resume()` continues the same job on
+- Supply what is needed, then `resume()` continues the same execution on
   the same state instances. Budgets and clocks restart, observation
   rediscovers where the world is.
 - `resume()` without a handoff pause raises `ResumeNotAllowed`.

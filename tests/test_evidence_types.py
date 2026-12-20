@@ -62,23 +62,23 @@ def test_type_names_are_plain_aliases() -> None:
 def test_boolean_detection_normalizes_to_one_check_evidence() -> None:
     """A bool becomes evidence named after the state, match unchanged."""
     machine = Machine("demo", states=[Ready()])
-    assert machine.candidates({"ready": True}) == ["ready"]
+    assert machine.matched({"ready": True}) == ["ready"]
     observed: ObservedEvidence = machine.evidence
     assert observed == {"ready": {"ready": True}}
-    assert machine.candidates({"ready": False}) == []
+    assert machine.matched({"ready": False}) == []
     assert machine.evidence == {"ready": {"ready": False}}
 
 
 def test_named_evidence_keeps_its_checks() -> None:
     """Evidence passes through with check labels intact."""
     machine = Machine("demo", states=[Detailed()])
-    assert machine.candidates({"ready": False}) == []
+    assert machine.matched({"ready": False}) == []
     assert machine.evidence == {"detailed": {"shown": False, "enabled": True}}
 
 
 def test_async_boolean_detection_normalizes_the_same_way() -> None:
     """The async loop shares the normalization through the core."""
     machine = AsyncMachine("demo", states=[AsyncReady()])
-    found = asyncio.run(machine.candidates({"ready": True}))
+    found = asyncio.run(machine.matched({"ready": True}))
     assert found == ["ready"]
     assert machine.evidence == {"ready": {"ready": True}}

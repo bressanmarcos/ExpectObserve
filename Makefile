@@ -1,9 +1,10 @@
 UV ?= uv
 
-.PHONY: sync check test lint format typecheck examples build
+.PHONY: sync check test lint format typecheck examples build dashboard
 
 sync:
 	$(UV) sync
+	$(UV) run playwright install chromium
 
 check: lint typecheck test
 
@@ -34,3 +35,6 @@ examples:
 
 build:
 	$(UV) build --all-packages
+
+dashboard:
+	$(UV) run python -m expect_observe_dashboard

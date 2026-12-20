@@ -136,7 +136,7 @@ def test_reported_run_and_cycle_timeline() -> None:
 def _hover_marks(page) -> dict:
     return page.evaluate(
         """() => {
-          const chip = [...document.querySelectorAll('.cycle-chip.peek')]
+          const chip = [...document.querySelectorAll('.record-chip.peek')]
             .map(node => node.textContent.trim());
           const checks = [...document.querySelectorAll('.evidence-group.peek h4')]
             .map(node => node.textContent);
@@ -345,7 +345,7 @@ def test_ambiguous_and_detector_error_are_named() -> None:
         page.get_by_role("heading", name="tie").wait_for()
         page.reload()
         page.get_by_role("heading", name="tie").wait_for()
-        chip_class = page.locator(".cycle-chip").first.get_attribute("class")
+        chip_class = page.locator(".record-chip").first.get_attribute("class")
         assert chip_class is not None and "ambiguous" in chip_class
         tied = page.locator(".evidence-group.ambiguous h4")
         assert tied.all_inner_texts() == ["left", "right"]
@@ -356,7 +356,7 @@ def test_ambiguous_and_detector_error_are_named() -> None:
         assert lit == ["state:left", "state:right"]
         page.get_by_role("button", name="watch settled").click()
         page.get_by_role("button", name="seq 1 unknown").click()
-        selected = page.locator(".cycle-chip.selected").get_attribute("class")
+        selected = page.locator(".record-chip.selected").get_attribute("class")
         assert selected is not None and "unknown" in selected
         page.get_by_text("Detector error: RuntimeError").wait_for()
         assert errors == []

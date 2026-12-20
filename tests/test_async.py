@@ -269,4 +269,4 @@ def test_async_diagrams_and_observe_share_the_core():
     machine = AsyncMachine("demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()])
     assert "start --> awaiting" in machine.to_mermaid()
     assert asyncio.run(machine.observe({"screen": "awaiting"})) == "awaiting"
-    assert asyncio.run(machine.candidates({"screen": "end"})) == ["end"]
+    assert asyncio.run(machine.matched({"screen": "end"})) == ["end"]
