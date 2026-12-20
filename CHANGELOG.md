@@ -6,6 +6,40 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: machines are observable. `run()` and `resume()` no
+  longer take `on_observe`, `on_cycle`, `on_unknown`,
+  `on_anomaly`, or `on_handoff`. Subscribe on the machine instead,
+  `machine.on_cycle(callback, suppress=True)` and its siblings,
+  each returning the function that unsubscribes the callback.
+  Subscribers stay across `run()` and `resume()`, are called in
+  registration order, and several may listen to one event; a
+  handoff is resolved when any `on_handoff` subscriber returns
+  true.
+
+- Breaking: a raising callback no longer ends the run by default.
+  Its exception is logged on the `expect_observe` logger and the
+  run goes on. Subscribe with `suppress=False` to stop the run
+  instead: every subscriber of the event still runs, then the new
+  `CallbackFailed`, raised from an `ExceptionGroup` of what the
+  strict subscribers raised, ends it.
+
+- Breaking: the machine never reads the context. A truthy
+  `"stop"` or `"should_stop"` key, or attribute of that name, in
+  `ctx` no longer ends the execution; pass `should_stop` to `run()`
+  or `resume()`, which may read your context, for example
+  `should_stop=lambda: ctx["done"]`.
+
+- Breaking: on `AsyncMachine`, `on_anomaly` takes an async
+  callback like the other events, and all subscribers of an event
+  run concurrently with `asyncio.gather`.
+
+- Breaking: `DashboardReporter` and `AsyncDashboardReporter` take
+  the machine as their first argument instead of a snapshot. They
+  take the snapshot and subscribe to `on_observe` and `on_cycle`
+  themselves, and `close()` unsubscribes. They are no longer
+  callbacks: `__call__`, `on_observe`, and `on_cycle` are removed,
+  and a reporter without a machine is no longer possible.
+
 - Breaking: `infer()` is removed from `Machine` and
   `AsyncMachine`. Call `observe()`, which it was an alias of.
 

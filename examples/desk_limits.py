@@ -33,16 +33,14 @@ def main() -> None:
 
     desk = Desk()
     machine = build_desk()
-    reporter = DashboardReporter(machine.snapshot())
+    reporter = DashboardReporter(machine)
+    machine.on_handoff(lambda paused: resolve_review(desk, paused))
+    machine.on_unknown(lambda episode: None)
     result = machine.run(
         desk,
         ctx={"review": None},
         poll=0,
         sleep=desk.sleep,
-        on_observe=reporter,
-        on_cycle=reporter,
-        on_handoff=lambda paused: resolve_review(desk, paused),
-        on_unknown=lambda episode: None,
     )
     reporter.close()
     print(result.state)
@@ -50,15 +48,13 @@ def main() -> None:
     blank = Desk()
     blank.screen = "blank"
     unknown_machine = build_unknown_stop()
-    unknown_reporter = DashboardReporter(unknown_machine.snapshot())
+    unknown_reporter = DashboardReporter(unknown_machine)
     try:
+        unknown_machine.on_unknown(lambda episode: None)
         unknown_machine.run(
             blank,
             ctx={},
             poll=0,
-            on_observe=unknown_reporter,
-            on_cycle=unknown_reporter,
-            on_unknown=lambda episode: None,
         )
     except Anomaly as anomaly:
         print(anomaly.kind)
@@ -66,14 +62,12 @@ def main() -> None:
 
     tie = {"both": True}
     tie_machine = build_ambiguous_stop()
-    tie_reporter = DashboardReporter(tie_machine.snapshot())
+    tie_reporter = DashboardReporter(tie_machine)
     try:
         tie_machine.run(
             tie,
             ctx={},
             poll=0,
-            on_observe=tie_reporter,
-            on_cycle=tie_reporter,
         )
     except Anomaly as anomaly:
         print(anomaly.kind)

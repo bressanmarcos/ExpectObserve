@@ -80,13 +80,11 @@ def get_json(url: str) -> Any:
 def test_reporter_posts_snapshot_cycles_and_close() -> None:
     with DashboardServer(port=0) as server:
         machine = make_machine()
-        reporter = DashboardReporter(machine.snapshot(), url=server.url)
+        reporter = DashboardReporter(machine, url=server.url)
         result = machine.run(
             {"stage": "form"},
             {},
             poll=0,
-            on_observe=reporter,
-            on_cycle=reporter,
         )
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)
@@ -124,12 +122,12 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
 def test_machine_completes_with_dashboard_dead() -> None:
     machine = make_machine()
     reporter = DashboardReporter(
-        machine.snapshot(),
+        machine,
         url="http://127.0.0.1:1",
         timeout=0.2,
     )
     started = time.monotonic()
-    result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
+    result = machine.run({"stage": "form"}, {}, poll=0)
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
     assert elapsed < 1.0
@@ -146,9 +144,9 @@ def test_callback_returns_while_server_is_slow() -> None:
         release.wait(timeout=5)
 
     machine = make_machine()
-    reporter = DashboardReporter(sender=slow_sender)
+    reporter = DashboardReporter(machine, sender=slow_sender)
     started = time.monotonic()
-    result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
+    result = machine.run({"stage": "form"}, {}, poll=0)
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
     assert elapsed < 1.0
@@ -166,11 +164,12 @@ def test_full_queue_drops_oldest_and_counts() -> None:
         release.wait(timeout=5)
 
     reporter = DashboardReporter(
+        make_machine(),
         queue_size=2,
         batch_size=1,
         sender=blocking_sender,
     )
-    reporter.on_cycle(make_cycle())
+    reporter._enqueue(make_cycle())
     # Wait for the worker to take the first cycle into the post, so
     # the queue itself is what the next cycles contend for.
     deadline = time.monotonic() + 5
@@ -178,7 +177,7 @@ def test_full_queue_drops_oldest_and_counts() -> None:
         time.sleep(0.005)
     assert payloads
     for _ in range(4):
-        reporter.on_cycle(make_cycle())
+        reporter._enqueue(make_cycle())
     assert reporter.dropped == 2
     release.set()
     assert reporter.close(timeout=5)
@@ -210,13 +209,11 @@ def test_async_reporter_posts_without_blocking() -> None:
     async def main() -> None:
         with DashboardServer(port=0) as server:
             machine = AsyncMachine("demo", states=[Loading(), Ready()])
-            reporter = AsyncDashboardReporter(machine.snapshot(), url=server.url)
+            reporter = AsyncDashboardReporter(machine, url=server.url)
             result = await machine.run(
                 {"stage": "loading"},
                 {},
                 poll=0,
-                on_observe=reporter,
-                on_cycle=reporter,
             )
             assert isinstance(result, Finished)
             assert await reporter.close(timeout=5)
@@ -236,12 +233,14 @@ def test_async_reporter_posts_without_blocking() -> None:
 
 def test_reporter_sequence_continues_for_the_same_run() -> None:
     with DashboardServer(port=0) as server:
-        first = DashboardReporter(url=server.url, run_id="same", seq=0)
-        first.on_cycle(make_cycle())
+        first = DashboardReporter(make_machine(), url=server.url, run_id="same", seq=0)
+        first._enqueue(make_cycle())
         assert first.close(timeout=5)
         assert first.seq == 1
-        second = DashboardReporter(url=server.url, run_id="same", seq=first.seq)
-        second.on_cycle(make_cycle(observed="sent", outcome=None))
+        second = DashboardReporter(
+            make_machine(), url=server.url, run_id="same", seq=first.seq
+        )
+        second._enqueue(make_cycle(observed="sent", outcome=None))
         assert second.close(timeout=5)
         detail = get_json(f"{server.url}/api/runs/same")
         assert [item["seq"] for item in detail["records"]] == [1, 2]
@@ -444,23 +443,6 @@ def test_store_bounds_runs_and_cycles() -> None:
     assert runs[0]["record_count"] == 2
 
 
-def test_url_only_reporter_draws_observed_graph() -> None:
-    with DashboardServer(port=0) as server:
-        machine = make_machine()
-        reporter = DashboardReporter(url=server.url)
-        result = machine.run({"stage": "form"}, {}, poll=0, on_cycle=reporter)
-        assert isinstance(result, Finished)
-        assert reporter.close(timeout=5)
-        detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
-        assert detail["machine"] == "demo"
-        snapshot = detail["snapshot"]
-        assert [s["name"] for s in snapshot["states"]] == ["form", "sent"]
-        assert snapshot["transitions"] == [
-            {"source": "form", "target": "sent", "label": ""}
-        ]
-        assert detail["dynamic_edges"] == []
-
-
 def test_store_without_snapshot_derives_dynamic_from_observed() -> None:
     store = DashboardStore()
     store.ingest(
@@ -516,7 +498,7 @@ def test_on_observe_updates_dashboard_before_act() -> None:
 
     with DashboardServer(port=0) as server:
         machine = Machine("demo", states=[SlowForm(), Sent()])
-        reporter = DashboardReporter(machine.snapshot(), url=server.url)
+        reporter = DashboardReporter(machine, url=server.url)
         result: dict[str, Any] = {}
 
         def run() -> None:
@@ -524,8 +506,6 @@ def test_on_observe_updates_dashboard_before_act() -> None:
                 {"stage": "form"},
                 {},
                 poll=0,
-                on_observe=reporter,
-                on_cycle=reporter,
             )
 
         worker = threading.Thread(target=run)
@@ -597,16 +577,14 @@ def test_unknown_gap_keeps_the_move_from_the_last_confirmed_state() -> None:
 
     with DashboardServer(port=0) as server:
         machine = Machine("gap", states=[Ready(), DoneState()], unknown_grace_cycles=3)
-        reporter = DashboardReporter(machine.snapshot(), url=server.url)
+        reporter = DashboardReporter(machine, url=server.url)
         world = {"stage": "ready", "blanks": 0}
+        machine.on_unknown(lambda episode: None)
         machine.run(
             world,
             {},
             poll=0,
             sleep=sleep_for(world),
-            on_observe=reporter,
-            on_cycle=reporter,
-            on_unknown=lambda episode: None,
         )
         assert reporter.close(timeout=5)
         runs = get_json(f"{server.url}/api/runs")["runs"]
@@ -642,14 +620,12 @@ def test_ambiguous_run_is_labeled_ambiguous() -> None:
 
     with DashboardServer(port=0) as server:
         machine = Machine("tie", states=[Left(), Right()], perpetual=True)
-        reporter = DashboardReporter(machine.snapshot(), url=server.url)
+        reporter = DashboardReporter(machine, url=server.url)
         try:
             machine.run(
                 {"both": True},
                 {},
                 poll=0,
-                on_observe=reporter,
-                on_cycle=reporter,
             )
         except Anomaly as anomaly:
             assert anomaly.kind == "ambiguous"
@@ -683,10 +659,10 @@ def test_finished_cycle_keeps_the_tie_of_its_observation() -> None:
 
 def test_reporter_rejects_bad_configuration() -> None:
     with pytest.raises(ValueError, match="http"):
-        DashboardReporter(url="ftp://example.invalid")
+        DashboardReporter(make_machine(), url="ftp://example.invalid")
     with pytest.raises(ValueError, match="queue_size"):
-        DashboardReporter(queue_size=0)
-    with pytest.raises(TypeError, match="MachineSnapshot"):
-        DashboardReporter(cast("Any", make_machine()))
-    with pytest.raises(TypeError, match="MachineSnapshot"):
-        DashboardReporter(cast("Any", "http://127.0.0.1:8765"))
+        DashboardReporter(make_machine(), queue_size=0)
+    with pytest.raises(TypeError, match="watches a Machine"):
+        DashboardReporter(cast("Any", make_machine().snapshot()))
+    with pytest.raises(TypeError, match="watches a AsyncMachine"):
+        AsyncDashboardReporter(cast("Any", make_machine()))

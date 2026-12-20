@@ -1,10 +1,11 @@
 """Perpetual watch: a long-running machine with a resting state.
 
 The machine needs no final state. It rests in ``idle`` with ``Stay``,
-serves each job that appears, and stops cleanly when the context asks
-it to. Guards that bound a finite task are off explicitly, because
-resting is the legitimate behavior here. The whole watch is still a
-single run: one long ``run()`` bounded by the stop signal.
+serves each job that appears, and stops cleanly through ``should_stop``
+once the queue drains. Guards that bound a finite task are off
+explicitly, because resting is the legitimate behavior here. The whole
+watch is still a single run: one long ``run()`` bounded by
+``should_stop``.
 """
 
 from __future__ import annotations
@@ -17,8 +18,14 @@ from expect_observe import Evidence, Expect, Machine, State, Stay
 def main() -> None:
     """Serve the queued jobs, then stop from the resting state."""
     machine = build_machine()
-    ctx: dict[str, Any] = {"jobs": ["first", "second"], "served": []}
-    stopped_in = machine.run(FakePage(), ctx, poll=0, max_cycles=None)
+    ctx: dict[str, Any] = {"jobs": ["first", "second"], "served": [], "drained": False}
+    stopped_in = machine.run(
+        FakePage(),
+        ctx,
+        poll=0,
+        max_cycles=None,
+        should_stop=lambda: ctx["drained"],
+    )
     print(stopped_in.state)
     print(ctx["served"])
 
@@ -47,11 +54,11 @@ class Idle(State):
         return {"no job on screen": page.screen == "idle"}
 
     def act(self, page: FakePage, ctx: dict[str, Any]) -> Expect | Stay:
-        """Take the next job, or ask to stop once the queue drains."""
+        """Take the next job, or note that the queue drained."""
         if ctx["jobs"]:
             page.screen = "serving"
             return Expect("serving")
-        ctx["stop"] = True
+        ctx["drained"] = True
         return Stay()
 
 

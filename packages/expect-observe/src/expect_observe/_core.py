@@ -4,12 +4,10 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from expect_observe import _diagrams
 from expect_observe._store import Store
 from expect_observe._validation import (
-    stop_requested,
     validate_machine_args,
     validate_run_args,
     validate_states,
@@ -582,10 +580,7 @@ class Core:
         run.acts[current] = 0
 
     def pre_act(
-        self,
-        current: StateName,
-        ctx: Any,
-        should_stop: Callable[[], bool] | None,
+        self, current: StateName, should_stop: Callable[[], bool] | None
     ) -> Finished | None:
         """Decide stop and final before reobservation and ``act()``.
 
@@ -593,7 +588,7 @@ class Core:
         reobservation: an aborted action consumes no budget, and a
         state the world already left does not time out.
         """
-        if stop_requested(ctx, should_stop):
+        if should_stop is not None and should_stop():
             return self._finish(current, "the execution was stopped")
         if self.states[current].final:
             return self._finish(

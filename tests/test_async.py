@@ -169,7 +169,8 @@ def test_on_handoff_resolves_inline(kind):
             ctx["code"] = "000000"
             return True
 
-    result = drive(kind, machine, "run", world, ctx, on_handoff=collect)
+    machine.on_handoff(collect)
+    result = drive(kind, machine, "run", world, ctx)
     assert result == Finished("end")
     assert seen == [Paused("awaiting", "one-time code")]
 

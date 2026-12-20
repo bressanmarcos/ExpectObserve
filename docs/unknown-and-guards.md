@@ -33,15 +33,17 @@ class PageB(State):
 
 episodes = []
 machine = Machine("nav", states=[PageA(), PageB()])
-result = machine.run({"screen": "a"}, ctx={}, poll=0, on_unknown=episodes.append)
+machine.on_unknown(episodes.append)
+result = machine.run({"screen": "a"}, ctx={}, poll=0)
 print(result.state, len(episodes), len(result.unknown_episodes))
 ```
 
 - Up to `unknown_grace_cycles` cycles with no match are ridden
   through. Default 3, zero disables.
-- Each episode is declared once. `on_unknown` receives an
-  `UnknownState`: previous state, expected state, cycles, evidence,
-  and an explanatory message. Without a callback, the same message
+- Each episode is declared once. Each `on_unknown` subscriber
+  receives an `UnknownState`: previous state, expected state,
+  cycles, evidence, and an explanatory message. Without a
+  subscriber, the same message
   warns on the `expect_observe` logger. Silence is never the default.
 - Past grace, the `unknown` anomaly raises with the evidence.
 - Episodes are summarized in `Finished.unknown_episodes` and
@@ -49,7 +51,7 @@ print(result.state, len(episodes), len(result.unknown_episodes))
 
 `on_unknown` is also the moment to capture the world: screenshot and
 HTML for a page, a register dump for hardware. Capture fast, the
-callback runs inside the grace window.
+subscriber runs inside the grace window.
 
 Model the loading moment when you can. Grace is tolerance for the
 moment you did not model, and it delays real failure detection by

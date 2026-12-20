@@ -18,6 +18,7 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
+    CallbackFailed,
     DashboardUnreachable,
     Done,
     Expect,
@@ -31,7 +32,7 @@ from expect_observe_dashboard import DashboardServer
 from expect_observe_dashboard.server import (
     DEFAULT_DASHBOARD_HOST,
 )
-from expect_observe_dashboard.watch import compose_async, compose_sync, resolve_url
+from expect_observe_dashboard.watch import resolve_url
 
 
 class Form(State):
@@ -261,7 +262,7 @@ def test_resume_reuses_run_id() -> None:
         assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
-def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
+def test_strict_user_callback_stops_the_run_and_the_dashboard_still_reports() -> None:
     seen: list[tuple[str, object]] = []
 
     def on_observe(observation) -> None:
@@ -272,15 +273,14 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
         seen.append(("cycle", cycle.observed))
 
     with DashboardServer(port=0) as server:
-        with pytest.raises(RuntimeError, match="user broke"):
-            make_machine().run(
-                {"stage": "form"},
-                {},
-                poll=0,
-                dashboard=server.url,
-                on_observe=on_observe,
-                on_cycle=on_cycle,
-            )
+        machine = make_machine()
+        machine.on_observe(on_observe, suppress=False)
+        machine.on_cycle(on_cycle)
+        with pytest.raises(CallbackFailed) as failed:
+            machine.run({"stage": "form"}, {}, poll=0, dashboard=server.url)
+        cause = failed.value.__cause__
+        assert isinstance(cause, ExceptionGroup)
+        assert [str(exc) for exc in cause.exceptions] == ["user broke"]
         assert ("observe", "form") in seen
         assert ("cycle", "form") in seen
         runs = get_json(f"{server.url}/api/runs")["runs"]
@@ -288,22 +288,6 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
         assert runs[0]["closed"] is True
         detail = get_json(f"{server.url}/api/runs/{runs[0]['run_id']}")
         assert detail["records"]
-
-
-def test_compose_calls_both_and_reraises_the_first() -> None:
-    calls: list[str] = []
-
-    def first(_event) -> None:
-        calls.append("first")
-        raise RuntimeError("first")
-
-    def second(_event) -> None:
-        calls.append("second")
-        raise ValueError("second")
-
-    with pytest.raises(RuntimeError, match="first"):
-        compose_sync(first, second)(None)
-    assert calls == ["first", "second"]
 
 
 def test_close_on_anomaly_leaves_the_server_up() -> None:
@@ -466,14 +450,14 @@ async def _async_cases() -> None:
             seen.append(f"cycle:{cycle.observed}")
 
         watched = AsyncMachine("demo", states=[Loading(), Ready()])
-        with pytest.raises(RuntimeError, match="user broke"):
+        watched.on_observe(on_observe, suppress=False)
+        watched.on_cycle(on_cycle)
+        with pytest.raises(CallbackFailed):
             await watched.run(
                 {"stage": "loading"},
                 {},
                 poll=0,
                 dashboard=server.url,
-                on_observe=on_observe,
-                on_cycle=on_cycle,
             )
         assert seen[0] == "loading"
         assert any(item.startswith("cycle:") for item in seen)
@@ -485,20 +469,6 @@ async def _async_cases() -> None:
         assert closed["closed"] is True
         assert closed["records"]
         assert get_json(f"{server.url}/healthz") == HEALTHY
-
-    calls: list[str] = []
-
-    async def first(_event) -> None:
-        calls.append("first")
-        raise RuntimeError("first")
-
-    async def second(_event) -> None:
-        calls.append("second")
-        raise ValueError("second")
-
-    with pytest.raises(RuntimeError, match="first"):
-        await compose_async(first, second)(None)
-    assert calls == ["first", "second"]
 
     unwatched = AsyncMachine("demo", states=[Loading(), Ready()])
     with pytest.raises(DashboardUnreachable):

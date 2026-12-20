@@ -42,6 +42,15 @@ class Anomaly(Exception):
         self.near_misses = near_misses
 
 
+class CallbackFailed(Exception):
+    """Callbacks registered with ``suppress=False`` raised, so the run stopped.
+
+    Every callback of the event ran first. Its ``__cause__`` is an
+    ``ExceptionGroup`` of what the ones that do not suppress raised,
+    in registration order.
+    """
+
+
 class MachineAlreadyRan(RuntimeError):
     """A machine was asked to run a second time.
 
