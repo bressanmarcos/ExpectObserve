@@ -55,7 +55,7 @@ each `transitions` value labels its edge.
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
 | `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
-| `final` | `False` | Reaching the state ends the job. |
+| `final` | `False` | Reaching the state ends the execution. |
 | `handoff` | `False` | `Done()` here pauses instead of ending. |
 | `need` | `""`, required if `handoff` | What the caller must supply. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
@@ -66,10 +66,10 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None, dashboard=None)` | Run one job. Returns `Finished` or `Paused`. `dashboard=True` watches it on the local page. |
+| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None, dashboard=False)` | Run one execution. Returns `Finished` or `Paused`. `dashboard=True` reports it to the dashboard already running on the local default URL. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
-| `machine.candidates(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
+| `machine.matched(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
 | `machine.snapshot()` | Declared shape as frozen serializable data: `MachineSnapshot` with states, declared transitions and labels, mode, perpetual flag, and near-miss sensitivity. No state instance travels with it. |
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
@@ -79,12 +79,12 @@ Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
 `near_miss_max_missing`, `states`, `observed`, `evidence`,
 `run_id`. `run_id` is `None` until a call passes `dashboard`, then
-it stays for the job, including `resume()`. `Mode` is `"lenient"` or
+it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
 `"strict"`.
 
 ## Results and failures
 
-- `Finished(state, unknown_episodes)`: the job ended.
+- `Finished(state, unknown_episodes)`: the execution ended.
 - `Paused(state, need, unknown_episodes)`: handoff pause.
 - `UnknownState`: one transient unknown episode, declared through
   `on_unknown`.
@@ -110,7 +110,7 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
   [Evidence and context](evidence-and-context.md).
 - `Cycle`: frozen record of one finished turn, handed to the
   `on_cycle` callback of `run()` and `resume()` on every way out
-  of a cycle: `machine`, `cycle`, `observed`, `candidates`,
+  of a cycle: `machine`, `cycle`, `observed`, `matched`,
   `evidence`, `expected`, `outcome`, `detect_ms`,
   `detector_errors`, `act_ms`. Writing a journal from it belongs
   to the caller; without a callback nothing is timed or built.
@@ -121,10 +121,9 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
 - `DashboardNotInstalled`: `dashboard` was set and the extra is
   not installed. The run does not start. Install with
   `pip install "expect-observe[dashboard]"`.
-- `DashboardPortInUse`: `dashboard` asked for a local port that
-  is already taken. The run does not start. The default port is
-  not replaced with another one. Pass `0`, or a URL whose port
-  is `0`, to take any free port.
+- `DashboardUnreachable`: `dashboard` was set and no dashboard
+  answered there. The run does not start; start one with
+  `python -m expect_observe_dashboard`.
 - `MachineSnapshot`, `StateSnapshot`, `TransitionSnapshot`: the
   declared shape as frozen serializable data from
   `machine.snapshot()`, for tests, diagrams, auditors, and
@@ -146,8 +145,8 @@ it stays for the job, including `resume()`. `Mode` is `"lenient"` or
 - Observation is deterministic. No probability, belief state, or
   perception layer. A probabilistic estimator can feed a detector
   with a threshold as named evidence.
-- One machine, one job. Recreate through the builder. The store
-  carries what earlier jobs learned.
+- One machine, one execution. Recreate through the builder. The store
+  carries what earlier executions learned.
 - Handoff declares pause and need. Channel, wait, and approval
   policy belong to the caller.
 - Unknown grace tolerates an unmodeled instant and delays real

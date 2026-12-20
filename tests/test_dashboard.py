@@ -50,6 +50,9 @@ class Sent(State):
         return world["stage"] == "sent"
 
 
+HEALTHY = {"ok": True, "service": "expect-observe-dashboard"}
+
+
 def make_machine() -> Machine:
     return Machine("demo", states=[Form(), Sent()], near_miss_max_missing=2)
 
@@ -59,7 +62,7 @@ def make_cycle(observed: str = "form", outcome: str | None = "expect:sent") -> C
         machine="demo",
         cycle=1,
         observed=observed,
-        candidates=(observed,),
+        matched=(observed,),
         evidence={"form": {"form shown": True}, "sent": {"sent": False}},
         expected=None,
         outcome=outcome,
@@ -97,12 +100,10 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
         assert runs[0]["active"] is False
         assert runs[0]["closed"] is True
         assert runs[0]["last_observed"] == "sent"
-        assert runs[0]["cycle_count"] == 2
+        assert runs[0]["record_count"] == 2
 
         detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
-        assert [c["seq"] for c in detail["cycles"]] == [1, 2]
-        assert all(c["run_id"] == reporter.run_id for c in detail["cycles"])
-        assert all(c["ts"] > 0 for c in detail["cycles"])
+        assert [c["seq"] for c in detail["records"]] == [1, 2]
         snapshot = detail["snapshot"]
         assert snapshot["machine"] == "demo"
         assert snapshot["near_miss_max_missing"] == 2
@@ -181,7 +182,7 @@ def test_full_queue_drops_oldest_and_counts() -> None:
     assert reporter.dropped == 2
     release.set()
     assert reporter.close(timeout=5)
-    seqs = [c["seq"] for payload in payloads for c in payload["cycles"]]
+    seqs = [c["seq"] for payload in payloads for c in payload["records"]]
     assert seqs == [1, 4, 5]
     assert payloads[-1]["closed"] is True
     assert payloads[-1]["dropped"] == 2
@@ -220,11 +221,11 @@ def test_async_reporter_posts_without_blocking() -> None:
             assert isinstance(result, Finished)
             assert await reporter.close(timeout=5)
             detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
-            assert [c["cycle"]["observed"] for c in detail["cycles"]] == [
+            assert [c["record"]["observed"] for c in detail["records"]] == [
                 "loading",
                 "ready",
             ]
-            assert [c["cycle"]["phase"] for c in detail["cycles"]] == [
+            assert [c["record"]["phase"] for c in detail["records"]] == [
                 "complete",
                 "complete",
             ]
@@ -243,8 +244,8 @@ def test_reporter_sequence_continues_for_the_same_run() -> None:
         second.on_cycle(make_cycle(observed="sent", outcome=None))
         assert second.close(timeout=5)
         detail = get_json(f"{server.url}/api/runs/same")
-        assert [cycle["seq"] for cycle in detail["cycles"]] == [1, 2]
-        assert [cycle["cycle"]["observed"] for cycle in detail["cycles"]] == [
+        assert [item["seq"] for item in detail["records"]] == [1, 2]
+        assert [item["record"]["observed"] for item in detail["records"]] == [
             "form",
             "sent",
         ]
@@ -256,10 +257,10 @@ def test_later_batch_for_same_run_appends_and_reopens() -> None:
     def payload(seq: int, observed: str, closed: bool) -> dict[str, Any]:
         return {
             "machine": "demo",
-            "cycles": [
+            "records": [
                 {
                     "seq": seq,
-                    "cycle": {"observed": observed, "outcome": None},
+                    "record": {"observed": observed, "outcome": None},
                 }
             ],
             "closed": closed,
@@ -273,17 +274,17 @@ def test_later_batch_for_same_run_appends_and_reopens() -> None:
     detail = store.detail("r1")
     assert detail is not None
     assert detail["closed"] is False
-    assert [cycle["seq"] for cycle in detail["cycles"]] == [1, 2]
-    store.ingest("r1", {"machine": "demo", "cycles": [], "closed": True})
+    assert [item["seq"] for item in detail["records"]] == [1, 2]
+    store.ingest("r1", {"machine": "demo", "records": [], "closed": True})
     ended = store.detail("r1")
     assert ended is not None
     assert ended["closed"] is True
-    assert ended["cycle_count"] == 2
+    assert ended["record_count"] == 2
 
 
 def test_server_health_and_unknown_run() -> None:
     with DashboardServer(port=0) as server:
-        assert get_json(f"{server.url}/healthz") == {"ok": True}
+        assert get_json(f"{server.url}/healthz") == HEALTHY
         with pytest.raises(urllib.error.HTTPError) as excinfo:
             get_json(f"{server.url}/api/runs/nope")
         assert excinfo.value.code == 404
@@ -294,12 +295,12 @@ def test_store_marks_active_then_ended_by_silence() -> None:
     payload = {
         "machine": "demo",
         "snapshot": {"states": [], "transitions": []},
-        "cycles": [
+        "records": [
             {
                 "run_id": "r1",
                 "seq": 1,
                 "ts": time.time(),
-                "cycle": {"observed": "form", "outcome": "none"},
+                "record": {"observed": "form", "outcome": "none"},
             }
         ],
         "dropped": 0,
@@ -315,10 +316,10 @@ def test_store_marks_active_then_ended_by_silence() -> None:
         "r2",
         {
             "machine": "demo",
-            "cycles": [
+            "records": [
                 {
                     "seq": 1,
-                    "cycle": {
+                    "record": {
                         "observed": "form",
                         "outcome": None,
                         "phase": "observed",
@@ -351,7 +352,7 @@ def test_store_derives_dynamic_edges_like_the_library() -> None:
             "run_id": "r1",
             "seq": seq,
             "ts": time.time(),
-            "cycle": {"observed": observed, "outcome": outcome},
+            "record": {"observed": observed, "outcome": outcome},
         }
 
     store = DashboardStore()
@@ -360,7 +361,7 @@ def test_store_derives_dynamic_edges_like_the_library() -> None:
         {
             "machine": "demo",
             "snapshot": snapshot,
-            "cycles": [
+            "records": [
                 envelope(1, "a", "none"),
                 envelope(2, "b", "none"),  # declared
                 envelope(3, "c", "none"),  # dynamic
@@ -380,14 +381,14 @@ def test_store_derives_dynamic_edges_like_the_library() -> None:
 
 
 def test_store_tracks_last_transition_apart_from_bounded_cycles() -> None:
-    store = DashboardStore(max_cycles_per_run=2)
+    store = DashboardStore(max_records_per_run=2)
 
     def envelope(seq: int, observed: str | None) -> dict[str, Any]:
         return {
             "run_id": "r1",
             "seq": seq,
             "ts": time.time(),
-            "cycle": {"observed": observed, "outcome": "none"},
+            "record": {"observed": observed, "outcome": "none"},
         }
 
     store.ingest(
@@ -395,7 +396,7 @@ def test_store_tracks_last_transition_apart_from_bounded_cycles() -> None:
         {
             "machine": "demo",
             "snapshot": None,
-            "cycles": [
+            "records": [
                 envelope(1, "a"),
                 envelope(2, "b"),  # last transition, then cycles fall off
                 envelope(3, "b"),  # staying is not a transition
@@ -408,7 +409,7 @@ def test_store_tracks_last_transition_apart_from_bounded_cycles() -> None:
     )
     detail = store.detail("r1")
     assert detail is not None
-    assert [c["seq"] for c in detail["cycles"]] == [4, 6]
+    assert [c["seq"] for c in detail["records"]] == [4, 6]
     assert detail["last_transition"] == {
         "source": "a",
         "target": "b",
@@ -417,19 +418,19 @@ def test_store_tracks_last_transition_apart_from_bounded_cycles() -> None:
 
 
 def test_store_bounds_runs_and_cycles() -> None:
-    store = DashboardStore(max_runs=2, max_cycles_per_run=2)
+    store = DashboardStore(max_runs=2, max_records_per_run=2)
     for index in range(3):
         store.ingest(
             f"r{index}",
             {
                 "machine": "demo",
                 "snapshot": None,
-                "cycles": [
+                "records": [
                     {
                         "run_id": f"r{index}",
                         "seq": seq,
                         "ts": time.time(),
-                        "cycle": {"observed": "a", "outcome": None},
+                        "record": {"observed": "a", "outcome": None},
                     }
                     for seq in (1, 2, 3)
                 ],
@@ -440,7 +441,7 @@ def test_store_bounds_runs_and_cycles() -> None:
         time.sleep(0.001)
     runs = store.list_runs()
     assert [run["run_id"] for run in runs] == ["r2", "r1"]
-    assert runs[0]["cycle_count"] == 2
+    assert runs[0]["record_count"] == 2
 
 
 def test_url_only_reporter_draws_observed_graph() -> None:
@@ -457,7 +458,6 @@ def test_url_only_reporter_draws_observed_graph() -> None:
         assert snapshot["transitions"] == [
             {"source": "form", "target": "sent", "label": ""}
         ]
-        assert snapshot["near_miss_max_missing"] == 1
         assert detail["dynamic_edges"] == []
 
 
@@ -468,12 +468,12 @@ def test_store_without_snapshot_derives_dynamic_from_observed() -> None:
         {
             "machine": "demo",
             "snapshot": None,
-            "cycles": [
+            "records": [
                 {
                     "run_id": "r1",
                     "seq": seq,
                     "ts": time.time(),
-                    "cycle": {
+                    "record": {
                         "observed": observed,
                         "outcome": outcome,
                         "evidence": {observed: {observed: True}},
@@ -539,11 +539,11 @@ def test_on_observe_updates_dashboard_before_act() -> None:
             except urllib.error.URLError:
                 time.sleep(0.01)
                 continue
-            if detail["cycles"]:
+            if detail["records"]:
                 break
             time.sleep(0.01)
         assert detail is not None
-        open_turn = detail["cycles"][-1]["cycle"]
+        open_turn = detail["records"][-1]["record"]
         assert open_turn["phase"] == "observed"
         assert open_turn["observed"] == "form"
         assert open_turn["outcome"] is None
@@ -553,12 +553,12 @@ def test_on_observe_updates_dashboard_before_act() -> None:
         assert isinstance(result["value"], Finished)
         assert reporter.close(timeout=5)
         detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
-        assert [c["seq"] for c in detail["cycles"]] == [1, 2]
-        assert [c["cycle"]["phase"] for c in detail["cycles"]] == [
+        assert [c["seq"] for c in detail["records"]] == [1, 2]
+        assert [c["record"]["phase"] for c in detail["records"]] == [
             "complete",
             "complete",
         ]
-        assert detail["cycles"][0]["cycle"]["outcome"] == "expect:sent"
+        assert detail["records"][0]["record"]["outcome"] == "expect:sent"
         assert detail["last_transition"] == {
             "source": "form",
             "target": "sent",
@@ -612,7 +612,7 @@ def test_unknown_gap_keeps_the_move_from_the_last_confirmed_state() -> None:
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert runs[0]["last_label"] == "done"
         detail = get_json(f"{server.url}/api/runs/{reporter.run_id}")
-        assert [item["cycle"]["observed"] for item in detail["cycles"]] == [
+        assert [item["record"]["observed"] for item in detail["records"]] == [
             "ready",
             None,
             "done",
@@ -657,6 +657,28 @@ def test_ambiguous_run_is_labeled_ambiguous() -> None:
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert runs[0]["last_observed"] is None
         assert runs[0]["last_label"] == "ambiguous"
+
+
+def test_finished_cycle_keeps_the_tie_of_its_observation() -> None:
+    store = DashboardStore()
+
+    def record(phase: str, **fields: Any) -> dict[str, Any]:
+        return {
+            "machine": "tie",
+            "records": [
+                {"seq": 1, "record": {"observed": None, "phase": phase, **fields}}
+            ],
+        }
+
+    store.ingest("r1", record("observed", candidates=["left", "right"]))
+    store.ingest("r1", record("complete", matched=["low", "left", "right"]))
+    detail = store.detail("r1")
+    assert detail is not None
+    record = detail["records"][-1]["record"]
+    assert record["phase"] == "complete"
+    assert record["candidates"] == ["left", "right"]
+    assert record["matched"] == ["low", "left", "right"]
+    assert detail["last_label"] == "ambiguous"
 
 
 def test_reporter_rejects_bad_configuration() -> None:

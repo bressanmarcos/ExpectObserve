@@ -1,42 +1,16 @@
-[project]
-name = "expect-observe"
-version = "0.6.0"
-description = "A framework for state-machine programming."
-readme = "README.md"
-requires-python = ">=3.11"
-license = "MIT"
-license-files = ["LICENSE"]
-authors = [{ name = "Marcos Bressan" }]
-keywords = ["state-machine", "automation", "browser", "playwright", "selenium"]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Topic :: Software Development :: Libraries :: Python Modules",
-    "Typing :: Typed",
-]
-dependencies = []
+# Workspace root only: the distributions live in packages/. This file
+# holds the dev environment and the tool settings shared by both.
 
-[project.optional-dependencies]
-# The dashboard is a separate distribution. Its code and project
-# metadata live under src/, beside the core package, so the base
-# install carries no page files or vendored graph library. The
-# extra is a real dependency on it, pinned to the same minor
-# because versions move together.
-dashboard = ["expect-observe-dashboard>=0.6,<0.7"]
+[tool.uv.workspace]
+members = ["packages/*"]
 
-[project.urls]
-Homepage = "https://github.com/bressanmarcos/ExpectObserve"
-Repository = "https://github.com/bressanmarcos/ExpectObserve"
-Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
+[tool.uv.sources]
+expect-observe = { workspace = true }
+expect-observe-dashboard = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "expect-observe",
     "expect-observe-dashboard",
     "playwright>=1.66.0",
     "pytest>=8",
@@ -44,29 +18,14 @@ dev = [
     "ty>=0.0.1a1",
 ]
 
-[tool.uv.workspace]
-members = ["src"]
-
-[tool.uv.sources]
-expect-observe-dashboard = { workspace = true }
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/expect_observe"]
-
-[tool.hatch.build.targets.sdist]
-# The source distribution carries only what building the wheel
-# needs: no tests, docs, examples, dashboard files, or repository
-# tooling. Listing src/expect_observe, not src, keeps the sibling
-# dashboard package out of the core sdist.
-only-include = ["src/expect_observe", "pyproject.toml", "README.md", "LICENSE"]
-
 [tool.ruff]
 target-version = "py311"
-src = ["src", "tests", "examples"]
+src = [
+    "packages/expect-observe/src",
+    "packages/expect-observe-dashboard/src",
+    "tests",
+    "examples",
+]
 line-length = 88
 
 [tool.ruff.lint]
@@ -102,3 +61,13 @@ convention = "google"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ty.src]
+# The build hook runs inside hatchling's isolated build environment;
+# hatchling is not a dev dependency.
+exclude = ["packages/*/hatch_build.py"]
+
+[tool.ty.rules]
+# State.detect declares the Mealy form, (world, ctx); Moore states
+# override it with (world) alone, and the machine calls by arity.
+incompatible-method-override = "ignore"

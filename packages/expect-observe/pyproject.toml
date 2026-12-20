@@ -1,0 +1,54 @@
+[project]
+name = "expect-observe"
+version = "0.6.0"
+description = "A framework for state-machine programming."
+dynamic = ["readme"]
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marcos Bressan" }]
+keywords = ["state-machine", "automation", "browser", "playwright", "selenium"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# The dashboard is a separate distribution in
+# packages/expect-observe-dashboard, so the base install carries no
+# page files or vendored graph library. The extra is a real
+# dependency on it, pinned to the same minor because versions move
+# together.
+dashboard = ["expect-observe-dashboard>=0.6,<0.7"]
+
+[project.urls]
+Homepage = "https://github.com/bressanmarcos/ExpectObserve"
+Repository = "https://github.com/bressanmarcos/ExpectObserve"
+Issues = "https://github.com/bressanmarcos/ExpectObserve/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/expect_observe"]
+
+[tool.hatch.metadata.hooks.custom]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "pyproject.toml"]
+
+[tool.hatch.build.targets.sdist.force-include]
+# README.md and LICENSE live only at the repository root. The sdist
+# carries copies, so the wheel built from it ships the license.
+"../../README.md" = "README.md"
+"../../LICENSE" = "LICENSE"

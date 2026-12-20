@@ -1,4 +1,4 @@
-"""Handoff pauses: resume continues the job, terminal endings refuse."""
+"""Handoff pauses: resume continues the execution, terminal endings refuse."""
 
 import time
 from pathlib import Path

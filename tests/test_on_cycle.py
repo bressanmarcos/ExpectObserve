@@ -54,7 +54,7 @@ def test_normal_cycles_report_the_whole_turn() -> None:
     first, second = cycles
     assert first.machine == "demo"
     assert first.observed == "form"
-    assert first.candidates == ("form",)
+    assert first.matched == ("form",)
     assert first.evidence == {
         "form": {"form shown": True},
         "sent": {"sent": False},
@@ -161,7 +161,7 @@ def test_unknown_cycles_and_unknown_anomaly_report() -> None:
 
     assert excinfo.value.kind == "unknown"
     assert [c.observed for c in cycles] == ["form", None, None]
-    assert cycles[1].candidates == ()
+    assert cycles[1].matched == ()
     assert cycles[1].evidence["form"] == {"form shown": False}
     assert cycles[1].expected == ("sent",)
     assert cycles[1].outcome is None
@@ -170,7 +170,7 @@ def test_unknown_cycles_and_unknown_anomaly_report() -> None:
     assert events == ["cycle", "cycle", "unknown", "cycle"]
 
 
-def test_ambiguous_anomaly_reports_candidates_before_on_anomaly() -> None:
+def test_ambiguous_anomaly_reports_matched_before_on_anomaly() -> None:
     class Left(State):
         name = "left"
         final = True
@@ -204,7 +204,7 @@ def test_ambiguous_anomaly_reports_candidates_before_on_anomaly() -> None:
     assert excinfo.value.kind == "ambiguous"
     assert len(cycles) == 1
     assert cycles[0].observed is None
-    assert cycles[0].candidates == ("left", "right")
+    assert cycles[0].matched == ("left", "right")
     assert cycles[0].outcome is None
     assert events == ["cycle", "anomaly"]
 
@@ -327,7 +327,7 @@ def test_reobservation_abort_reports_aborted() -> None:
     assert state.acts == 0
     assert [c.outcome for c in cycles] == ["aborted", None]
     assert cycles[0].observed == "vanishing"
-    assert cycles[0].candidates == ("vanishing",)
+    assert cycles[0].matched == ("vanishing",)
     assert cycles[0].act_ms is None
     assert set(cycles[0].detect_ms) == {"vanishing", "end"}
 

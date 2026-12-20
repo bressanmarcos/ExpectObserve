@@ -3,9 +3,12 @@
 import asyncio
 import builtins
 import json
+import socket
 import subprocess
 import sys
+import threading
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +18,7 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
+    DashboardUnreachable,
     Done,
     Expect,
     Finished,
@@ -23,14 +27,11 @@ from expect_observe import (
     State,
 )
 from expect_observe.errors import DASHBOARD_INSTALL_COMMAND
-from expect_observe.watch import _compose_async, _compose_sync
 from expect_observe_dashboard import DashboardServer
 from expect_observe_dashboard.server import (
-    DASHBOARD_ANNOUNCEMENT,
     DEFAULT_DASHBOARD_HOST,
-    DEFAULT_DASHBOARD_PORT,
-    DEFAULT_DASHBOARD_URL,
 )
+from expect_observe_dashboard.watch import compose_async, compose_sync, resolve_url
 
 
 class Form(State):
@@ -106,11 +107,17 @@ def get_json(url: str) -> Any:
         return json.loads(response.read())
 
 
-def announcements(stdout: str) -> list[str]:
-    prefix = DASHBOARD_ANNOUNCEMENT.format(url="")
-    return [
-        line[len(prefix) :] for line in stdout.splitlines() if line.startswith(prefix)
-    ]
+HEALTHY = {"ok": True, "service": "expect-observe-dashboard"}
+
+
+def unused_port() -> int:
+    with socket.socket() as sock:
+        sock.bind((DEFAULT_DASHBOARD_HOST, 0))
+        return sock.getsockname()[1]
+
+
+def nowhere() -> str:
+    return f"http://{DEFAULT_DASHBOARD_HOST}:{unused_port()}"
 
 
 def test_dashboard_off_does_not_import_the_package(monkeypatch) -> None:
@@ -146,20 +153,87 @@ def test_reporting_posts_snapshot_and_keeps_the_server() -> None:
         detail = get_json(f"{server.url}/api/runs/{first.run_id}")
         assert detail["closed"] is True
         assert detail["snapshot"]["machine"] == "demo"
-        assert [cycle["cycle"]["observed"] for cycle in detail["cycles"]] == [
+        assert [item["record"]["observed"] for item in detail["records"]] == [
             "form",
             "sent",
         ]
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert {run["run_id"] for run in runs} == {first.run_id, second.run_id}
         # The run closed its queue. The shared server is still up.
-        assert get_json(f"{server.url}/healthz") == {"ok": True}
+        assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
-def test_url_target_does_not_print(capsys) -> None:
-    with DashboardServer(port=0) as server:
-        make_machine().run({"stage": "form"}, {}, poll=0, dashboard=server.url)
-    assert announcements(capsys.readouterr().out) == []
+def test_a_url_names_a_running_dashboard() -> None:
+    with DashboardServer(port=0) as running:
+        assert resolve_url(running.url + "/") == running.url
+
+
+def test_true_asks_the_default_url(monkeypatch) -> None:
+    url = nowhere()
+    monkeypatch.setattr("expect_observe_dashboard.watch.DEFAULT_DASHBOARD_URL", url)
+    with pytest.raises(DashboardUnreachable, match=url):
+        make_machine().run({"stage": "form"}, {}, poll=0, dashboard=True)
+
+
+def test_missing_dashboard_refuses_the_run_and_starts_none(monkeypatch, capsys) -> None:
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("run() must not start a dashboard")
+
+    monkeypatch.setattr(
+        "expect_observe_dashboard.server.DashboardServer.__init__", refuse
+    )
+    port = unused_port()
+    world = {"stage": "form"}
+    machine = make_machine()
+    with pytest.raises(DashboardUnreachable, match="did not start"):
+        machine.run(
+            world, {}, poll=0, dashboard=f"http://{DEFAULT_DASHBOARD_HOST}:{port}"
+        )
+    assert world["stage"] == "form"
+    assert machine.run_id is None
+    assert capsys.readouterr().out == ""
+    with (
+        pytest.raises(OSError),
+        socket.create_connection((DEFAULT_DASHBOARD_HOST, port), timeout=1),
+    ):
+        pass
+    assert isinstance(machine.run(world, {}, poll=0), Finished)
+
+
+class _NotADashboard(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        body = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+def test_another_service_on_the_port_is_not_a_dashboard() -> None:
+    other = ThreadingHTTPServer((DEFAULT_DASHBOARD_HOST, 0), _NotADashboard)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        url = f"http://{DEFAULT_DASHBOARD_HOST}:{other.server_address[1]}"
+        with pytest.raises(DashboardUnreachable, match="not a dashboard"):
+            make_machine().run({"stage": "form"}, {}, poll=0, dashboard=url)
+    finally:
+        other.shutdown()
+        other.server_close()
+
+
+def test_missing_dashboard_on_resume_keeps_the_pause() -> None:
+    machine = Machine("handoff", states=[Start(), Awaiting(), End()])
+    world = {"screen": "start"}
+    ctx = {"code": None}
+    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "code")
+    ctx["code"] = "000000"
+    with pytest.raises(DashboardUnreachable):
+        machine.resume(world, ctx, poll=0, dashboard=nowhere())
+    assert world["screen"] == "awaiting"
+    assert machine.resume(world, ctx, poll=0) == Finished("end")
 
 
 def test_resume_reuses_run_id() -> None:
@@ -180,11 +254,11 @@ def test_resume_reuses_run_id() -> None:
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [run_id]
         detail = get_json(f"{server.url}/api/runs/{run_id}")
-        observed = [cycle["cycle"]["observed"] for cycle in detail["cycles"]]
+        observed = [item["record"]["observed"] for item in detail["records"]]
         assert observed[0] == "start"
         assert "end" in observed
         assert detail["closed"] is True
-        assert get_json(f"{server.url}/healthz") == {"ok": True}
+        assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
 def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
@@ -213,7 +287,7 @@ def test_user_callback_and_dashboard_both_run_first_exception_wins() -> None:
         assert len(runs) == 1
         assert runs[0]["closed"] is True
         detail = get_json(f"{server.url}/api/runs/{runs[0]['run_id']}")
-        assert detail["cycles"]
+        assert detail["records"]
 
 
 def test_compose_calls_both_and_reraises_the_first() -> None:
@@ -228,7 +302,7 @@ def test_compose_calls_both_and_reraises_the_first() -> None:
         raise ValueError("second")
 
     with pytest.raises(RuntimeError, match="first"):
-        _compose_sync(first, second)(None)
+        compose_sync(first, second)(None)
     assert calls == ["first", "second"]
 
 
@@ -241,16 +315,28 @@ def test_close_on_anomaly_leaves_the_server_up() -> None:
         assert machine.run_id
         detail = get_json(f"{server.url}/api/runs/{machine.run_id}")
         assert detail["closed"] is True
-        assert detail["cycles"]
-        assert detail["cycles"][-1]["cycle"]["observed"] is None
-        assert get_json(f"{server.url}/healthz") == {"ok": True}
+        assert detail["records"]
+        assert detail["records"][-1]["record"]["observed"] is None
+        assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
-def test_negative_port_does_not_start_the_run() -> None:
+@pytest.mark.parametrize(
+    ("dashboard", "error"),
+    [
+        (None, TypeError),
+        (8765, TypeError),
+        (0, TypeError),
+        ("ftp://127.0.0.1:8765", ValueError),
+        ("http://127.0.0.1:0", DashboardUnreachable),
+    ],
+)
+def test_a_target_that_is_not_a_dashboard_url_does_not_start_the_run(
+    dashboard, error
+) -> None:
     world = {"stage": "form"}
     machine = make_machine()
-    with pytest.raises(ValueError, match="0"):
-        machine.run(world, {}, poll=0, dashboard=-1)
+    with pytest.raises(error):
+        machine.run(world, {}, poll=0, dashboard=dashboard)
     assert world["stage"] == "form"
     assert machine.run_id is None
     assert isinstance(machine.run(world, {}, poll=0), Finished)
@@ -277,27 +363,6 @@ def test_missing_extra_is_named_and_the_run_does_not_start(tmp_path: Path) -> No
         MISSING_EXTRA,
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_default_port_occupied_fails_and_does_not_start(tmp_path: Path) -> None:
-    result = _run_script(tmp_path, "port_occupied.py", PORT_OCCUPIED)
-    assert result.returncode == 0, result.stderr
-
-
-def test_explicit_port_zero_picks_a_free_port(tmp_path: Path) -> None:
-    result = _run_script(tmp_path, "port_zero.py", PORT_ZERO)
-    assert result.returncode == 0, result.stderr
-    urls = announcements(result.stdout)
-    assert len(urls) == 1
-    port = int(urls[0].rsplit(":", 1)[-1])
-    assert port != DEFAULT_DASHBOARD_PORT
-    assert urls[0].startswith(f"http://{DEFAULT_DASHBOARD_HOST}:")
-
-
-def test_dashboard_true_prints_the_default_url_once(tmp_path: Path) -> None:
-    result = _run_script(tmp_path, "dashboard_true.py", DASHBOARD_TRUE)
-    assert result.returncode == 0, result.stderr
-    assert announcements(result.stdout) == [DEFAULT_DASHBOARD_URL]
 
 
 def test_async_reporting_resume_callback_and_anomaly() -> None:
@@ -370,7 +435,7 @@ async def _async_cases() -> None:
         )
         assert isinstance(result, Finished)
         detail = get_json(f"{server.url}/api/runs/{machine.run_id}")
-        assert [cycle["cycle"]["observed"] for cycle in detail["cycles"]] == [
+        assert [item["record"]["observed"] for item in detail["records"]] == [
             "loading",
             "ready",
         ]
@@ -388,7 +453,7 @@ async def _async_cases() -> None:
         assert finished == Finished("end")
         assert handoff.run_id
         resumed = get_json(f"{server.url}/api/runs/{handoff.run_id}")
-        assert "end" in [cycle["cycle"]["observed"] for cycle in resumed["cycles"]]
+        assert "end" in [item["record"]["observed"] for item in resumed["records"]]
         assert len(get_json(f"{server.url}/api/runs")["runs"]) == 2
 
         seen: list[str] = []
@@ -418,8 +483,8 @@ async def _async_cases() -> None:
             await blind.run({}, {}, poll=0, dashboard=server.url)
         closed = get_json(f"{server.url}/api/runs/{blind.run_id}")
         assert closed["closed"] is True
-        assert closed["cycles"]
-        assert get_json(f"{server.url}/healthz") == {"ok": True}
+        assert closed["records"]
+        assert get_json(f"{server.url}/healthz") == HEALTHY
 
     calls: list[str] = []
 
@@ -432,8 +497,13 @@ async def _async_cases() -> None:
         raise ValueError("second")
 
     with pytest.raises(RuntimeError, match="first"):
-        await _compose_async(first, second)(None)
+        await compose_async(first, second)(None)
     assert calls == ["first", "second"]
+
+    unwatched = AsyncMachine("demo", states=[Loading(), Ready()])
+    with pytest.raises(DashboardUnreachable):
+        await unwatched.run({"stage": "loading"}, {}, poll=0, dashboard=nowhere())
+    assert unwatched.run_id is None
 
 
 MISSING_EXTRA = f"""
@@ -534,172 +604,4 @@ async def check_async():
 
 
 asyncio.run(check_async())
-"""
-
-
-PORT_OCCUPIED = """
-import socket
-
-from expect_observe import DashboardPortInUse, Expect, Finished, Machine, State
-from expect_observe_dashboard.server import (
-    DEFAULT_DASHBOARD_HOST,
-    DEFAULT_DASHBOARD_PORT,
-)
-
-
-class Form(State):
-    name = "form"
-    transitions = {"sent": ""}
-
-    def detect(self, world):
-        return world["stage"] == "form"
-
-    def act(self, world, ctx):
-        world["stage"] = "sent"
-        return Expect("sent")
-
-
-class Sent(State):
-    name = "sent"
-    final = True
-
-    def detect(self, world):
-        return world["stage"] == "sent"
-
-
-sock = socket.socket()
-sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-sock.bind((DEFAULT_DASHBOARD_HOST, DEFAULT_DASHBOARD_PORT))
-sock.listen()
-try:
-    world = {"stage": "form"}
-    machine = Machine("demo", states=[Form(), Sent()])
-    try:
-        machine.run(world, {}, poll=0, dashboard=True)
-    except DashboardPortInUse as exc:
-        assert str(DEFAULT_DASHBOARD_PORT) in str(exc), exc
-    else:
-        raise SystemExit("expected DashboardPortInUse")
-    assert world["stage"] == "form"
-    assert machine.run_id is None
-    result = machine.run(world, {}, poll=0)
-    assert isinstance(result, Finished)
-    assert world["stage"] == "sent"
-finally:
-    sock.close()
-"""
-
-
-PORT_ZERO = """
-import json
-import socket
-import urllib.parse
-import urllib.request
-
-from expect_observe import Expect, Machine, State
-from expect_observe import watch as wiring
-from expect_observe_dashboard.server import (
-    DEFAULT_DASHBOARD_HOST,
-    DEFAULT_DASHBOARD_PORT,
-)
-
-
-class Form(State):
-    name = "form"
-    transitions = {"sent": ""}
-
-    def detect(self, world):
-        return world["stage"] == "form"
-
-    def act(self, world, ctx):
-        world["stage"] = "sent"
-        return Expect("sent")
-
-
-class Sent(State):
-    name = "sent"
-    final = True
-
-    def detect(self, world):
-        return world["stage"] == "sent"
-
-
-def run(dashboard):
-    machine = Machine("demo", states=[Form(), Sent()])
-    machine.run({"stage": "form"}, {}, poll=0, dashboard=dashboard)
-    return machine
-
-
-sock = socket.socket()
-sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-sock.bind((DEFAULT_DASHBOARD_HOST, DEFAULT_DASHBOARD_PORT))
-sock.listen()
-try:
-    run(0)
-    run(0)
-    run(f"http://{DEFAULT_DASHBOARD_HOST}:0")
-    server = wiring._SERVERS[(DEFAULT_DASHBOARD_HOST, 0)]
-    port = urllib.parse.urlparse(server.url).port
-    assert port != DEFAULT_DASHBOARD_PORT
-    with urllib.request.urlopen(server.url + "/api/runs", timeout=5) as response:
-        runs = json.loads(response.read())["runs"]
-    assert len(runs) == 3
-    assert all(item["closed"] for item in runs)
-    assert all(item["last_observed"] == "sent" for item in runs)
-    with urllib.request.urlopen(server.url + "/healthz", timeout=5) as response:
-        assert json.loads(response.read())["ok"] is True
-finally:
-    sock.close()
-"""
-
-
-DASHBOARD_TRUE = """
-import json
-import urllib.request
-
-from expect_observe import Expect, Machine, State
-from expect_observe import watch as wiring
-from expect_observe_dashboard.server import (
-    DEFAULT_DASHBOARD_HOST,
-    DEFAULT_DASHBOARD_PORT,
-    DEFAULT_DASHBOARD_URL,
-)
-
-
-class Form(State):
-    name = "form"
-    transitions = {"sent": ""}
-
-    def detect(self, world):
-        return world["stage"] == "form"
-
-    def act(self, world, ctx):
-        world["stage"] = "sent"
-        return Expect("sent")
-
-
-class Sent(State):
-    name = "sent"
-    final = True
-
-    def detect(self, world):
-        return world["stage"] == "sent"
-
-
-def run():
-    Machine("demo", states=[Form(), Sent()]).run(
-        {"stage": "form"}, {}, poll=0, dashboard=True
-    )
-
-
-run()
-run()
-server = wiring._SERVERS[(DEFAULT_DASHBOARD_HOST, DEFAULT_DASHBOARD_PORT)]
-assert server.url == DEFAULT_DASHBOARD_URL
-with urllib.request.urlopen(server.url + "/api/runs", timeout=5) as response:
-    runs = json.loads(response.read())["runs"]
-assert len(runs) == 2
-assert all(item["closed"] for item in runs)
-with urllib.request.urlopen(server.url + "/healthz", timeout=5) as response:
-    assert json.loads(response.read())["ok"] is True
 """

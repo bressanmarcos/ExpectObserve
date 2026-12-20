@@ -22,24 +22,24 @@ page is, so the same shape works for a robot, a file, or an API.
 
 ## Watch a run
 
-The dashboard is not part of the core install. Install it, then
-pass `dashboard=True` to `run()` or `resume()`:
+The dashboard is not part of the core install. Install it, start
+it, then pass `dashboard=True` to `run()` or `resume()`:
 
 ```bash
 pip install "expect-observe[dashboard]"
+python -m expect_observe_dashboard
 ```
 
 `pip install expect-observe-dashboard` installs that same package
 on its own. Either command is enough. The core stays small, and
 the page is only there when you ask for it.
 
-`dashboard=True` starts a local page on `http://127.0.0.1:8765`,
-prints that URL once, and does not open a browser. If that port is
-already taken, the run raises `DashboardPortInUse` and does not
-start. It does not pick another port. Pass `dashboard=0`, or a URL
-whose port is `0`, to take any free port. Pass a URL such as
-`http://127.0.0.1:8765` to report to a dashboard you already
-started. Several runs can report to one dashboard. The page
+The command serves the page on `http://127.0.0.1:8765`.
+`dashboard=True` reports to that URL. A URL such as
+`http://127.0.0.1:9000` reports to a dashboard listening there.
+A run never starts a dashboard. When none answers there, the run
+raises `DashboardUnreachable` and does not start. Several runs can report
+to one dashboard. The page
 separates them by `run_id`. Leave the argument out, or pass
 `False`, and watching stays off: the dashboard package is not
 imported.
@@ -57,10 +57,6 @@ The login page is local HTML so the example runs anywhere. Point
 ``page.goto()`` at a real site and keep the same states: evidence
 comes from locators, actions fill and click, and the machine follows
 the observed screen when the first password is rejected.
-
-``dashboard=True`` watches the run on a local page and prints the
-URL once. The dashboard is a separate install:
-``pip install "expect-observe[dashboard]"``.
 """
 
 from typing import Any
@@ -177,7 +173,6 @@ with sync_playwright() as playwright:
         ctx=ctx,
         poll=0.05,
         sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
-        dashboard=True,
     )
     print(result.state)
     # inbox
@@ -263,10 +258,15 @@ Complete runnable programs:
 
 ## Development
 
+The [Makefile](Makefile) wraps the uv commands:
+
 ```bash
-uv sync
-make check     # lint, typecheck, tests, including every doc example
-make examples  # run every example
+make sync       # dev environment and the Chromium the tests drive
+make check      # lint, typecheck, tests, including every doc example
+make format     # apply formatting and lint fixes
+make examples   # run every example
+make dashboard  # serve the dashboard on http://127.0.0.1:8765
+make build      # build both distributions
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -276,4 +276,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 MIT, see [LICENSE](LICENSE). The dashboard vendors
 [Cytoscape.js](https://js.cytoscape.org/) 3.35.1 for graph layout,
 under its MIT license, included beside the vendored file in
-`src/expect_observe_dashboard/assets/`.
+`packages/expect-observe-dashboard/src/expect_observe_dashboard/assets/`.

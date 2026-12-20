@@ -8,6 +8,16 @@ members = [
     "expect-observe-dashboard",
 ]
 
+[manifest.dependency-groups]
+dev = [
+    { name = "expect-observe", editable = "packages/expect-observe" },
+    { name = "expect-observe-dashboard", editable = "packages/expect-observe-dashboard" },
+    { name = "playwright", specifier = ">=1.66.0" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.6" },
+    { name = "ty", specifier = ">=0.0.1a1" },
+]
+
 [[package]]
 name = "colorama"
 version = "0.4.6"
@@ -20,45 +30,27 @@ wheels = [
 [[package]]
 name = "expect-observe"
 version = "0.6.0"
-source = { editable = "." }
+source = { editable = "packages/expect-observe" }
 
 [package.optional-dependencies]
 dashboard = [
     { name = "expect-observe-dashboard" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "expect-observe-dashboard" },
-    { name = "playwright" },
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
 [package.metadata]
-requires-dist = [{ name = "expect-observe-dashboard", marker = "extra == 'dashboard'", editable = "src" }]
+requires-dist = [{ name = "expect-observe-dashboard", marker = "extra == 'dashboard'", editable = "packages/expect-observe-dashboard" }]
 provides-extras = ["dashboard"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "expect-observe-dashboard", editable = "src" },
-    { name = "playwright", specifier = ">=1.66.0" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "ruff", specifier = ">=0.6" },
-    { name = "ty", specifier = ">=0.0.1a1" },
-]
 
 [[package]]
 name = "expect-observe-dashboard"
 version = "0.6.0"
-source = { editable = "src" }
+source = { editable = "packages/expect-observe-dashboard" }
 dependencies = [
     { name = "expect-observe" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "expect-observe", editable = "." }]
+requires-dist = [{ name = "expect-observe", editable = "packages/expect-observe" }]
 
 [[package]]
 name = "greenlet"

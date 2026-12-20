@@ -6,6 +6,61 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: `infer()` is removed from `Machine` and
+  `AsyncMachine`. Call `observe()`, which it was an alias of.
+
+- Breaking: `Cycle.candidates` is now `Cycle.matched`. It still
+  lists every state whose detector matched, before any tie was
+  broken. The old name read like `Observation.candidates`, which
+  lists only the states that survived the tie.
+
+- Breaking: `Machine.candidates()` and `AsyncMachine.candidates()`
+  are now `matched()`, the same name as the `Cycle` field.
+
+- Breaking: the `states`, `evidence`, and `observed` setters on
+  `Machine` are removed. The properties stay read-only.
+
+- Breaking: the `expect_observe.logger` attribute is removed.
+  Unknown episodes without a callback still warn on the
+  `expect_observe` logger: use `logging.getLogger("expect_observe")`.
+
+- Breaking: `DashboardReporter.flush()` and
+  `AsyncDashboardReporter.flush()` are removed. `close()` posts
+  the last records.
+
+- Breaking: the dashboard wire format names what it carries a
+  record. Batches post to `/api/runs/{run_id}/records` with a
+  `records` list of `{"seq": ..., "record": ...}` envelopes, the
+  run detail has `records` and the summary `record_count`, and
+  `DashboardStore` takes `max_records_per_run`. A reporter and a
+  server must be on the same version.
+
+- Breaking: dashboard run summaries no longer carry `started_at`,
+  and an observation record no longer carries `kind`. A finished
+  record now carries both `matched` and the observation's
+  `candidates`, so an ambiguous turn lights only the tied states.
+
+- Breaking: `expect_observe_dashboard.watch.DashboardJob` is now
+  `DashboardExecution`, and the docs say "execution" for the whole
+  work a machine does across handoff pauses.
+
+- Breaking: `run()` and `resume()` never start a dashboard. They
+  report to one already running, started with
+  `python -m expect_observe_dashboard` or `DashboardServer`.
+  `dashboard` takes `True`, `False`, or a URL: `True` reports to
+  `http://127.0.0.1:8765`, and a URL as given. Ports are no longer
+  accepted, and nothing is printed. The run asks the target's `/healthz`
+  first and raises the new `DashboardUnreachable` without starting
+  when no dashboard answers. `/healthz` now also reports
+  `"service": "expect-observe-dashboard"`. `DashboardPortInUse` is
+  removed.
+
+- The repository is a workspace of two folders,
+  `packages/expect-observe` and `packages/expect-observe-dashboard`,
+  each with its own `pyproject.toml`, `README.md`, `LICENSE`, and
+  `src/`. The root `pyproject.toml` holds only the workspace, the
+  dev group, and tool settings. Installed packages are unchanged.
+
 ## [0.6.0]
 
 - `dashboard` on `run()` and `resume()`, for `Machine` and
