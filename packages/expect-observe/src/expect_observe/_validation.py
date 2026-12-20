@@ -1,7 +1,6 @@
 """Definition and run-argument validation, before any cycle runs."""
 
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Mapping
 
 from expect_observe.state import WILDCARD, StateDefinition
 from expect_observe.types import StateName
@@ -97,20 +96,6 @@ def validate_states(
             "final=True or pass perpetual=True"
         )
     return by_name
-
-
-def stop_requested(ctx: Any, should_stop: Callable[[], bool] | None) -> bool:
-    """Report whether the caller asked the run to stop.
-
-    The callable wins when given. Otherwise the signal may travel
-    in the context: a truthy ``"should_stop"`` or ``"stop"`` key
-    in a dict, or a truthy attribute of either name on an object.
-    """
-    if should_stop is not None and should_stop():
-        return True
-    if isinstance(ctx, Mapping):
-        return bool(ctx.get("should_stop") or ctx.get("stop"))
-    return bool(getattr(ctx, "should_stop", False) or getattr(ctx, "stop", False))
 
 
 def validate_machine_args(

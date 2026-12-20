@@ -90,7 +90,7 @@ def run_cycles(
                 current = decision.current
                 assert current is not None  # confirmed: one candidate
                 core.observe_decision(run, current)
-                finished = core.pre_act(current, ctx, settings.should_stop)
+                finished = core.pre_act(current, settings.should_stop)
                 if finished is not None:
                     _emit_cycle(core, events.cycle, record)
                     return finished
@@ -182,7 +182,7 @@ async def run_cycles_async(
                 current = decision.current
                 assert current is not None  # confirmed: one candidate
                 core.observe_decision(run, current)
-                finished = core.pre_act(current, ctx, settings.should_stop)
+                finished = core.pre_act(current, settings.should_stop)
                 if finished is not None:
                     await _emit_cycle_async(core, events.cycle, record)
                     return finished

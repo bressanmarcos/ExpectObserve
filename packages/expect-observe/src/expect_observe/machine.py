@@ -583,16 +583,13 @@ class Machine(MachineBase):
                 ``act()``. The framework calls no method on it: a
                 browser page, a robot handle, a file, or an API
                 client are all equally fine.
-            ctx: Context shared with detectors and actions. A stop
-                signal may travel in it: a truthy ``"should_stop"`` or
-                ``"stop"`` key in a dict context, or a truthy
-                ``should_stop`` or ``stop`` attribute on an object
-                context, ends the execution like ``should_stop`` does.
+            ctx: Context shared with detectors and actions, of any
+                type. The machine never reads or writes it.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
             max_cycles: Hard cap on cycles before an anomaly. ``None``
-                turns the cap off, for a perpetual execution bounded by the
-                stop signal instead.
+                turns the cap off, for a perpetual execution bounded by
+                ``should_stop`` instead.
             should_stop: Optional callable checked after each
                 observation. Returning true ends the execution cleanly.
                 This is the normal way to stop a perpetual machine,

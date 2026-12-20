@@ -261,9 +261,8 @@ class AsyncMachine(MachineBase):
         Args:
             world: The observed object passed to ``detect()`` and
                 ``act()``. The framework calls no method on it.
-            ctx: Context shared with detectors and actions, including
-                the stop signal keys and attributes of
-                :meth:`Machine.run`.
+            ctx: Context shared with detectors and actions, of any
+                type, as in :meth:`Machine.run`.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
             max_cycles: Hard cap on cycles before an anomaly. ``None``

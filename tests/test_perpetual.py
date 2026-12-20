@@ -61,7 +61,7 @@ class Idle(State):
         return Stay()
 
 
-class DictStopIdle(State):
+class StopKeysIdle(State):
     name = "idle"
     timeout = None
 
@@ -69,21 +69,6 @@ class DictStopIdle(State):
         return True
 
     def act(self, page, ctx):
-        ctx["acts"] += 1
-        ctx["stop"] = ctx["acts"] >= 3
-        return Stay()
-
-
-class ObjectStopIdle(State):
-    name = "idle"
-    timeout = None
-
-    def detect(self, page):
-        return True
-
-    def act(self, page, ctx):
-        ctx.acts += 1
-        ctx.should_stop = ctx.acts >= 4
         return Stay()
 
 
@@ -228,32 +213,23 @@ def test_anomaly_still_raises_in_perpetual_mode() -> None:
     assert seen == ["unknown"]
 
 
-def test_stop_signal_in_dict_context() -> None:
+@pytest.mark.parametrize(
+    "ctx",
+    [
+        {"stop": True, "should_stop": True},
+        SimpleNamespace(stop=True, should_stop=True),
+    ],
+)
+def test_the_context_never_stops_the_run(ctx) -> None:
     machine = Machine(
-        "dict-stop",
-        states=[DictStopIdle()],
+        "ctx-stop",
+        states=[StopKeysIdle()],
         perpetual=True,
         max_acts_per_state=None,
     )
-    ctx = {"acts": 0, "stop": False}
-    assert machine.run(FakePage("idle"), ctx, poll=0, max_cycles=None) == Finished(
-        "idle"
-    )
-    assert ctx["acts"] == 3
-
-
-def test_stop_signal_on_object_context() -> None:
-    machine = Machine(
-        "obj",
-        states=[ObjectStopIdle()],
-        perpetual=True,
-        max_acts_per_state=None,
-    )
-    ctx = SimpleNamespace(acts=0, should_stop=False)
-    assert machine.run(FakePage("idle"), ctx, poll=0, max_cycles=None) == Finished(
-        "idle"
-    )
-    assert ctx.acts == 4
+    with pytest.raises(Anomaly) as excinfo:
+        machine.run(FakePage("idle"), ctx, poll=0, max_cycles=3)
+    assert excinfo.value.kind == "max_cycles"
 
 
 def test_defaults_unchanged() -> None:

@@ -23,6 +23,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CallbackFailed`, an `ExceptionGroup` of what the strict
   subscribers raised, ends it.
 
+- Breaking: the machine never reads the context. A truthy
+  `"stop"` or `"should_stop"` key, or attribute of that name, in
+  `ctx` no longer ends the execution; pass `should_stop` to `run()`
+  or `resume()`, which may read your context, for example
+  `should_stop=lambda: ctx["done"]`.
+
 - Breaking: on `AsyncMachine`, `on_anomaly` takes an async
   callback like the other events, and the subscribers that
   suppress their errors run concurrently with `asyncio.gather`.
