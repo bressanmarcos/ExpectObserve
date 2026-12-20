@@ -1,4 +1,4 @@
-"""dashboard= on run() and resume(), sync and async."""
+"""dashboard= on run() and one_step(), sync and async."""
 
 import asyncio
 import builtins
@@ -232,9 +232,9 @@ def test_missing_dashboard_on_resume_keeps_the_pause() -> None:
     assert machine.run(world, ctx, poll=0) == Paused("awaiting", "code")
     ctx["code"] = "000000"
     with pytest.raises(DashboardUnreachable):
-        machine.resume(world, ctx, poll=0, dashboard=nowhere())
+        machine.run(world, ctx, poll=0, dashboard=nowhere())
     assert world["screen"] == "awaiting"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx, poll=0) == Finished("end")
 
 
 def test_resume_reuses_run_id() -> None:
@@ -248,9 +248,7 @@ def test_resume_reuses_run_id() -> None:
         run_id = machine.run_id
         assert run_id
         ctx["code"] = "000000"
-        assert machine.resume(world, ctx, poll=0, dashboard=server.url) == Finished(
-            "end"
-        )
+        assert machine.run(world, ctx, poll=0, dashboard=server.url) == Finished("end")
         assert machine.run_id == run_id
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [run_id]
@@ -267,7 +265,7 @@ def test_steps_report_as_one_execution() -> None:
         machine = Machine("handoff", states=[Start(), Awaiting(), End()])
         world = {"screen": "start"}
         ctx = {"code": "000000"}
-        while machine.next(world, ctx, poll=0, dashboard=server.url) is None:
+        while machine.one_step(world, ctx, poll=0, dashboard=server.url) is None:
             pass
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [machine.run_id]
@@ -448,7 +446,7 @@ async def _async_cases() -> None:
         paused = await handoff.run(world, ctx, poll=0, dashboard=server.url)
         assert paused == Paused("awaiting", "code")
         ctx["code"] = "000000"
-        finished = await handoff.resume(world, ctx, poll=0, dashboard=server.url)
+        finished = await handoff.run(world, ctx, poll=0, dashboard=server.url)
         assert finished == Finished("end")
         assert handoff.run_id
         resumed = get_json(f"{server.url}/api/runs/{handoff.run_id}")

@@ -32,7 +32,7 @@ class ReportQueue:
         """Create an empty queue for one execution.
 
         ``seq`` is the last sequence already reported for this
-        ``run_id``. Zero starts a new execution. A resumed execution
+        ``run_id``. Zero starts a new execution. A continued execution
         passes the previous queue's sequence so the next record
         is the next number, not another 1.
         """

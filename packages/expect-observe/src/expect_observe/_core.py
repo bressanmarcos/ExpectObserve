@@ -4,7 +4,6 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 
 from expect_observe import _diagrams
 from expect_observe._store import Store
@@ -13,7 +12,7 @@ from expect_observe._validation import (
     validate_run_args,
     validate_states,
 )
-from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
+from expect_observe.errors import Anomaly, MachineAlreadyRan
 from expect_observe.runtime import Runtime
 from expect_observe.state import (
     WILDCARD,
@@ -41,8 +40,6 @@ from expect_observe.types import (
     TransitionSnapshot,
     UnknownState,
 )
-
-Entry = Literal["run", "resume", "next"]
 
 
 @dataclass
@@ -142,7 +139,7 @@ class Core:
     a detector, an action, or a callback. A loop collects evidence
     and hands it over; the core returns decisions: the observed
     state, whether the execution finished or paused, and the anomalies
-    that bound an execution, plus the run-once and resume guards.
+    that bound an execution, plus the run-once guard.
     Validation, persistence, and diagrams live in their own modules
     and are composed here. The loop in ``_loop`` sequences the
     calls that leave the library: collecting evidence, calling
@@ -188,7 +185,7 @@ class Core:
         self._ran = False
         self._stepping: RunState | None = None
         self._paused_handoff: StateName | None = None
-        self._resume_blocked_reason = "it has not run yet"
+        self._ended_reason = ""
 
     @property
     def observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
@@ -239,42 +236,21 @@ class Core:
             self.name,
         )
 
-    def begin(self, entry: Entry, poll: float, max_cycles: int | None) -> RunState:
-        """Spend the execution, or continue it, and return its bookkeeping.
+    def begin(self, poll: float, max_cycles: int | None) -> RunState:
+        """Start the execution, or continue it, and return its bookkeeping.
 
-        ``entry`` names the caller. ``run()`` and ``next()`` start an
-        unspent execution. An execution stopped between steps
-        continues through ``next()`` or ``run()`` on the bookkeeping
-        it stopped with, and a handoff pause through ``resume()`` or
-        ``next()`` on fresh bookkeeping. The arguments are validated
-        before any state changes, so a rejected argument leaves the
-        execution unspent, a pause intact, and a step where it stopped.
+        An unspent execution starts. One stopped between steps
+        continues on the bookkeeping it stopped with, and one paused
+        at a handoff on fresh bookkeeping. One that ended refuses.
+        The arguments are validated before any state changes, so a
+        rejected argument leaves the execution unspent, a pause
+        intact, and a step where it stopped.
         """
-        if self._stepping is not None:
-            if entry == "resume":
-                raise ResumeNotAllowed(
-                    f"machine {self.name!r} cannot resume: the execution is "
-                    "stopped between steps, not paused at a handoff. "
-                    "Continue it with next() or run()"
-                )
-        elif self._paused_handoff is not None:
-            if entry == "run":
-                raise MachineAlreadyRan(
-                    f"machine {self.name!r} has already run: it is paused at "
-                    "a handoff: continue it with resume() or next()"
-                )
-        elif entry == "resume":
-            raise ResumeNotAllowed(
-                f"machine {self.name!r} cannot resume: "
-                f"{self._resume_blocked_reason}. Only an execution paused at "
-                "a handoff state resumes; build a fresh machine "
-                "through the builder for another execution"
-            )
-        elif self._ran:
+        if self._ran and self._stepping is None and self._paused_handoff is None:
             raise MachineAlreadyRan(
-                f"machine {self.name!r} has already run: build a fresh "
-                "machine for another execution, for example by calling "
-                "your builder function again"
+                f"machine {self.name!r} has already run: {self._ended_reason}. "
+                "Build a fresh machine for another execution, for example "
+                "by calling your builder function again"
             )
         validate_run_args(poll, max_cycles)
         self.validate()
@@ -607,7 +583,7 @@ class Core:
         timeout = self.states[current].timeout
         run.deadline = None if timeout is None else run.entered_at + timeout
         # The budget bounds one continuous stay in a state, so an
-        # observed transition, and a resume, start a fresh count. A
+        # observed transition, and a continued pause, start a fresh count. A
         # perpetual machine cycling between states is bounded per
         # visit, never by its total history, and a handoff pause
         # never eats budget.
@@ -631,9 +607,9 @@ class Core:
         return None
 
     def _finish(self, current: StateName, reason: str) -> Finished:
-        """End the execution in ``current``, recording why resume is refused."""
+        """End the execution in ``current``, recording why it ended."""
         self._paused_handoff = None
-        self._resume_blocked_reason = reason
+        self._ended_reason = reason
         return Finished(state=current, unknown_episodes=tuple(self._unknown_episodes))
 
     def act_guard(self, run: RunState, current: StateName) -> None:
@@ -714,9 +690,8 @@ class Core:
         )
 
     def pause(self, paused: Paused) -> Paused:
-        """Record an unresolved handoff pause for a later resume."""
+        """Record an unresolved handoff pause for a later ``run()``."""
         self._paused_handoff = paused.state
-        self._resume_blocked_reason = "the execution is paused"
         return paused
 
     def handoff_resolved(self, run: RunState) -> None:
@@ -730,14 +705,12 @@ class Core:
         run.acts = {}
 
     def fail(self, exc: BaseException) -> None:
-        """Record a terminal failure so resume is refused."""
+        """Record a terminal failure so the execution never continues."""
         self._paused_handoff = None
         if isinstance(exc, Anomaly):
-            self._resume_blocked_reason = f"the execution ended in anomaly {exc.kind!r}"
+            self._ended_reason = f"the execution ended in anomaly {exc.kind!r}"
         else:
-            self._resume_blocked_reason = (
-                f"the execution ended with {type(exc).__name__}"
-            )
+            self._ended_reason = f"the execution ended with {type(exc).__name__}"
 
     def edges(
         self,

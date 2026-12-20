@@ -18,8 +18,8 @@ from expect_observe import (
     Expect,
     Finished,
     Machine,
+    MachineAlreadyRan,
     Paused,
-    ResumeNotAllowed,
     State,
     Stay,
 )
@@ -415,7 +415,7 @@ def test_handoff_reports_before_callback_and_resume_renumbers() -> None:
     assert [c.outcome for c in cycles] == ["done"]
 
     ctx["approved"] = True
-    result = machine.resume(world, ctx, poll=0)
+    result = machine.run(world, ctx, poll=0)
     assert isinstance(result, Finished)
     assert [c.cycle for c in cycles] == [1, 1, 2]
     assert [c.outcome for c in cycles] == ["done", "expect:sent", None]
@@ -435,8 +435,8 @@ def test_callback_that_raises_ends_the_run_once() -> None:
     with pytest.raises(CallbackFailed, match="on_cycle"):
         machine.run({"stage": "form"}, {}, poll=0)
     assert calls == 1
-    with pytest.raises(ResumeNotAllowed):
-        machine.resume({"stage": "sent"}, {}, poll=0)
+    with pytest.raises(MachineAlreadyRan):
+        machine.run({"stage": "sent"}, {}, poll=0)
 
 
 def test_max_cycles_reports_each_cycle_and_no_extra() -> None:

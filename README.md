@@ -23,7 +23,7 @@ page is, so the same shape works for a robot, a file, or an API.
 ## Watch a run
 
 The dashboard is not part of the core install. Install it, start
-it, then pass `dashboard=True` to `run()` or `resume()`:
+it, then pass `dashboard=True` to `run()`:
 
 ```bash
 pip install "expect-observe[dashboard]"
@@ -218,7 +218,7 @@ as `expect_observe_dashboard`.
 Read in order. Each page teaches one thing, example first:
 
 1. [Your first machine](docs/first-machine.md): states, `detect`,
-   `act`, `Expect`, `Stay`, `Done`, stepping with `next()`.
+   `act`, `Expect`, `Stay`, `Done`, stepping with `one_step()`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
    watching each observation
@@ -227,7 +227,7 @@ Read in order. Each page teaches one thing, example first:
 3. [Browser automation](docs/browser-automation.md): the Playwright
    and Selenium shape, confirmed actions, unexpected branches.
 4. [Pause for a human](docs/handoff.md): handoff, `Paused`,
-   `resume()`, `machine.on_handoff`.
+   continuing with `run()`, `machine.on_handoff`.
 5. [When nothing matches](docs/unknown-and-guards.md): transient
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
@@ -243,7 +243,7 @@ Read in order. Each page teaches one thing, example first:
 Complete runnable programs:
 
 - [quickstart.py](examples/quickstart.py): Playwright login, diagram printed.
-- [login_with_code.py](examples/login_with_code.py): handoff and resume.
+- [login_with_code.py](examples/login_with_code.py): handoff and continuing the same execution.
 - [confirmed_send.py](examples/confirmed_send.py): send once, confirm
   by observation.
 - [form_submission.py](examples/form_submission.py): a validation

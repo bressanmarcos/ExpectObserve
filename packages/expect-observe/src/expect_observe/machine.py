@@ -8,7 +8,7 @@ from types import ModuleType
 from typing import Any, Self
 
 import expect_observe._loop as loop
-from expect_observe._core import Core, Entry
+from expect_observe._core import Core
 from expect_observe._events import Events
 from expect_observe.errors import Anomaly, DashboardNotInstalled
 from expect_observe.state import State, StateDefinition
@@ -145,9 +145,9 @@ class MachineBase:
     def run_id(self) -> str | None:
         """Identity of this execution on a dashboard, if watching was turned on.
 
-        Generated the first time ``run()`` or ``resume()`` is called
-        with ``dashboard`` set, then reused for the rest of the execution,
-        including ``resume()``. ``None`` while watching is off.
+        Generated the first time ``run()`` or ``one_step()`` is called
+        with ``dashboard`` set, then reused by every later call of the
+        same execution. ``None`` while watching is off.
         """
         return (
             None
@@ -255,7 +255,7 @@ class Machine(MachineBase):
 
     Build it from :class:`State` instances, typically in a builder
     function that returns a fresh machine per execution, then call
-    :meth:`run` once, plus :meth:`resume` after each handoff pause.
+    :meth:`run`, again after each handoff pause.
     Each cycle observes the current state from the world, records any
     transition from the previously observed state, and calls the
     current state's ``act(world, ctx)``. The framework never calls a
@@ -417,7 +417,7 @@ class Machine(MachineBase):
         raised. Without a subscriber nothing is copied or built.
 
         Subscribers are called in registration order, and stay
-        subscribed across ``run()`` and ``resume()`` until removed.
+        subscribed across calls until removed.
 
         Args:
             callback: Called with each :class:`Observation`.
@@ -444,8 +444,8 @@ class Machine(MachineBase):
         the unknown, anomaly, and handoff events and the pause between
         cycles. Writing a journal from it is the caller's job; the
         library opens no file. Without a subscriber nothing is timed,
-        copied, or built. Cycle numbering restarts in each
-        ``resume()`` stretch.
+        copied, or built. Cycle numbering restarts when a handoff
+        pause is continued.
 
         Args:
             callback: Called with each :class:`Cycle`.
@@ -505,11 +505,11 @@ class Machine(MachineBase):
         channel and the wait: message the human, block, poll, then put
         the answer where the states read it, usually ``ctx``, and
         return true to continue the execution inside the same
-        ``run()`` or ``resume()``, with the act budget and timeout
-        clock fresh and the state rediscovered by observation. The
-        pause is resolved when any subscriber returns true. Otherwise,
-        or without a subscriber, the call returns :class:`Paused` and
-        :meth:`resume` continues later.
+        call, with the act budget and timeout clock fresh and the
+        state rediscovered by observation. The pause is resolved when
+        any subscriber returns true. Otherwise, or without a
+        subscriber, the call returns :class:`Paused` and a later
+        :meth:`run` continues.
 
         Args:
             callback: Called with each :class:`Paused`.
@@ -533,14 +533,14 @@ class Machine(MachineBase):
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
-        A machine carries one execution: the execution is spent the moment this
-        method starts, even when it ends in an anomaly, and a second
-        call raises :class:`MachineAlreadyRan`, including while the
-        execution is paused at a handoff. Build a fresh machine for another
-        execution, typically by calling the builder again. The pause inside
-        the execution continues through :meth:`resume`. The one
-        exception is an execution stopped between steps by
-        :meth:`next`: this method continues it at full speed.
+        A machine carries one execution. The first call starts it,
+        and the execution is spent the moment it starts, even when it
+        ends in an anomaly. A later call continues it while it has
+        not ended: past a handoff pause, or at full speed after
+        :meth:`one_step` stopped it between steps. Once it ended,
+        the call raises :class:`MachineAlreadyRan`: build a fresh
+        machine for another execution, typically by calling the
+        builder again.
 
         Each cycle observes the current state, records the transition
         from the previously observed state, reobserves the current
@@ -563,9 +563,18 @@ class Machine(MachineBase):
         declares the pause and the state's ``need``, and the caller
         decides the channel and the wait. Without an
         :meth:`on_handoff` subscriber the call returns :class:`Paused`
-        and :meth:`resume` continues later. With one, the subscriber
+        and a later call continues. With one, the subscriber
         resolves the pause inside this call. The machine knows no
         channel and no human time.
+
+        Continuing a pause rediscovers the current state from the
+        world instead of assuming the handoff state still holds, and
+        a change since the pause is recorded as an observed
+        transition from the handoff state, store included. The act
+        budget, the state timeout clock, ``max_cycles``, and cycle
+        numbering start fresh, so time spent waiting on the human
+        never counts against the execution. What the state instances
+        carry survives the pause.
 
         Callbacks are not arguments: subscribe them on the machine
         with :meth:`on_observe`, :meth:`on_cycle`, :meth:`on_unknown`,
@@ -574,7 +583,7 @@ class Machine(MachineBase):
 
         A perpetual machine needs no final state: it cycles and rests
         until the caller stops it, still within this single execution, with
-        handoff pauses resumed the same way. The stop is checked
+        handoff pauses continued the same way. The stop is checked
         after each observation, before ``act()``, so a stopped execution
         returns :class:`Finished` in the last observed state and
         never acts on the way out. Anomalies raise in perpetual mode
@@ -624,8 +633,8 @@ class Machine(MachineBase):
                 :meth:`on_observe` and :meth:`on_cycle` after the
                 caller's subscribers, for this call only. The
                 ``run_id`` is generated the first time watching is
-                on, stored on the machine, and reused by
-                :meth:`resume`. Each call builds its own reporter
+                on, stored on the machine, and reused by the later
+                calls of the execution. Each call builds its own reporter
                 and closes it when the call ends, including an
                 anomaly or any other exception, flushing with a
                 short timeout. If the dashboard extra is
@@ -638,9 +647,7 @@ class Machine(MachineBase):
             need when the execution paused there.
 
         Raises:
-            MachineAlreadyRan: If this machine already ran, including
-                while paused at a handoff, unless :meth:`next` stopped
-                it between steps.
+            MachineAlreadyRan: If the execution of this machine ended.
             Anomaly: On unknown observation past the grace cycles,
                 ambiguous observation, state timeout,
                 act budget exhaustion, an undeclared transition in
@@ -658,7 +665,6 @@ class Machine(MachineBase):
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL.
         """
         result = self._execute(
-            "run",
             world,
             ctx,
             dashboard,
@@ -669,98 +675,10 @@ class Machine(MachineBase):
                 sleep=sleep,
             ),
         )
-        assert result is not None  # only next() stops between steps
+        assert result is not None  # only one_step() stops between steps
         return result
 
-    def resume(
-        self,
-        world: Any,
-        ctx: Any,
-        poll: float = 3.0,
-        max_cycles: int | None = 1000,
-        should_stop: Callable[[], bool] | None = None,
-        sleep: Callable[[float], None] = time.sleep,
-        dashboard: bool | str = False,
-    ) -> RunResult:
-        """Continue an execution paused at a handoff state.
-
-        A handoff is a pause, not an ending: when a ``handoff``
-        state's ``act()`` returns ``Done()``, the call returns
-        :class:`Paused` declaring the state and its ``need``, and
-        the caller does whatever the human step needs, such as
-        collecting a code into ``ctx``, through whatever channel and
-        wait it chooses. ``resume()`` then continues the same execution on
-        the same state instances, so what ``self`` carries survives
-        the pause. Several handoffs in one execution are fine: each pause
-        takes its own ``resume()``, or an :meth:`on_handoff`
-        subscriber resolves it inside the call. Subscribers stay on
-        the machine across the pause.
-
-        The first observation rediscovers the current state from the
-        world instead of assuming the handoff state still holds, and
-        a change since the pause is recorded as an observed
-        transition from the handoff state, store included. The act
-        budget and the state timeout clock start fresh, so time
-        spent waiting on the human never counts against the execution.
-
-        Args:
-            world: The observed object, as in :meth:`run`. It may be
-                the same object or a fresh handle on the same world.
-            ctx: Context shared with detectors and actions, usually
-                the run context updated with the human input.
-            poll: Seconds to pause between cycles, handed to
-                ``sleep``.
-            max_cycles: Hard cap on cycles in this resumed stretch.
-                ``None`` turns the cap off.
-            should_stop: Optional callable checked after each
-                observation. Returning true ends the execution cleanly and
-                forfeits any later resume.
-            sleep: Pause callback called with ``poll`` seconds
-                between cycles, as in :meth:`run`.
-            dashboard: As in :meth:`run`. The ``run_id`` generated
-                on the first watched stretch is reused, so this
-                pause and the continuation are one execution. This
-                stretch gets its own reporter, closed when the call
-                ends.
-
-        Returns:
-            :class:`Finished` with the ending state, or
-            :class:`Paused` when the execution pauses at the next handoff.
-
-        Raises:
-            ResumeNotAllowed: If the execution is not paused at a handoff:
-                it never ran, ended at a final state or ``Done``
-                outside a handoff, raised an anomaly, was stopped, or
-                is stopped between steps by :meth:`next`.
-            Anomaly: As in :meth:`run`.
-            CallbackFailed: As in :meth:`run`.
-            DashboardNotInstalled: As in :meth:`run`. The pause
-                survives a missing extra.
-            DashboardUnreachable: As in :meth:`run`. The pause
-                survives a missing dashboard.
-            ValueError: If ``max_cycles`` is not positive, ``poll``
-                is negative, or ``dashboard`` is a URL that is not
-                http or https.
-                The pause survives a rejected argument.
-            TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL. The
-                pause survives a rejected argument.
-        """
-        result = self._execute(
-            "resume",
-            world,
-            ctx,
-            dashboard,
-            loop.RunSettings(
-                poll=poll,
-                max_cycles=max_cycles,
-                should_stop=should_stop,
-                sleep=sleep,
-            ),
-        )
-        assert result is not None  # only next() stops between steps
-        return result
-
-    def next(
+    def one_step(
         self,
         world: Any,
         ctx: Any,
@@ -789,9 +707,9 @@ class Machine(MachineBase):
         It is the same execution as :meth:`run`: a confirmed final
         state, a stop, or ``Done`` end it, a handoff pauses it, and
         an anomaly ends it, all as in :meth:`run`. Steps mix with the
-        other calls: :meth:`run` continues a stepped execution at
-        full speed, and a handoff pause continues through
-        :meth:`resume` or through ``next()`` itself. Subscribers are
+        other call: :meth:`run` continues a stepped execution at
+        full speed, and either call continues a handoff pause.
+        Subscribers are
         notified as in :meth:`run`; the cycle record of a step is
         emitted when its action finished, in the following call.
 
@@ -834,7 +752,6 @@ class Machine(MachineBase):
             TypeError: As in :meth:`run`.
         """
         return self._execute(
-            "next",
             world,
             ctx,
             dashboard,
@@ -850,7 +767,6 @@ class Machine(MachineBase):
 
     def _execute(
         self,
-        entry: Entry,
         world: Any,
         ctx: Any,
         dashboard: bool | str,
@@ -873,7 +789,7 @@ class Machine(MachineBase):
         else:
             watching = nullcontext()
 
-        run = self._core.begin(entry, settings.poll, settings.max_cycles)
+        run = self._core.begin(settings.poll, settings.max_cycles)
 
         with watching:
             return loop.run_cycles(self._core, self._events, world, ctx, run, settings)

@@ -51,7 +51,7 @@ make dashboard  # serve the dashboard to watch a local run
 ```
 
 Call the uv command directly to pass arguments, for example
-`uv run pytest tests/test_handoff.py -k resume`.
+`uv run pytest tests/test_handoff.py -k pause`.
 
 CI runs the same commands on Python 3.11, 3.12, and 3.13 for every push and
 pull request.
@@ -125,7 +125,7 @@ def test_loading_reaches_ready() -> None:
 State classes sit at module level and a thin builder assembles the
 machine, in tests as in user code. A machine carries one execution, so
 a test that needs another execution calls the builder again. A handoff
-pause is the one continuation: ``resume()`` picks the same execution up
+pause is the one continuation: ``run()`` again picks the same execution up
 on the same instances. New behavior needs
 a test in this style: arrange the fake page, run the machine or
 call `observe()` directly, and assert the

@@ -37,17 +37,17 @@ ctx = {"code": None}
 paused = machine.run(page, ctx, poll=0)
 print(paused.state, paused.need)
 ctx["code"] = "000000"
-print(machine.resume(page, ctx, poll=0).state)
+print(machine.run(page, ctx, poll=0).state)
 ```
 
 - `handoff = True` plus a declared `need`: `Done()` here pauses
   instead of ending.
 - `run()` returns `Paused(state, need)`. `Finished` means the execution
   ended. The result type tells you which happened.
-- Supply what is needed, then `resume()` continues the same execution on
-  the same state instances. Budgets and clocks restart, observation
+- Supply what is needed, then `run()` again continues the same execution
+  on the same state instances. Budgets and clocks restart, observation
   rediscovers where the world is.
-- `resume()` without a handoff pause raises `ResumeNotAllowed`.
+- Once the execution ended, `run()` raises `MachineAlreadyRan`.
 
 ## Resolve inside the call
 

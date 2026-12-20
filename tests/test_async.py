@@ -15,7 +15,6 @@ from expect_observe import (
     Machine,
     MachineAlreadyRan,
     Paused,
-    ResumeNotAllowed,
     State,
     Stay,
 )
@@ -126,7 +125,7 @@ def build(kind, **kwargs):
 
 
 def drive(kind, machine, method, world, ctx, **kwargs):
-    """Call run or resume through the loop matching ``kind``."""
+    """Call a machine method through the loop matching ``kind``."""
     call = getattr(machine, method)
     if kind == "sync":
         return call(world, ctx, poll=0, **kwargs)
@@ -134,19 +133,17 @@ def drive(kind, machine, method, world, ctx, **kwargs):
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
-def test_handoff_pause_and_resume(kind):
+def test_handoff_pause_and_continue(kind):
     machine = build(kind)
     world = {"screen": "start"}
     ctx = {"code": None}
     assert drive(kind, machine, "run", world, ctx) == Paused(
         "awaiting", "one-time code"
     )
+    ctx["code"] = "000000"
+    assert drive(kind, machine, "run", world, ctx) == Finished("end")
     with pytest.raises(MachineAlreadyRan):
         drive(kind, machine, "run", world, ctx)
-    ctx["code"] = "000000"
-    assert drive(kind, machine, "resume", world, ctx) == Finished("end")
-    with pytest.raises(ResumeNotAllowed):
-        drive(kind, machine, "resume", world, ctx)
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
@@ -176,13 +173,13 @@ def test_on_handoff_resolves_inline(kind):
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
-def test_anomaly_and_resume_refused(kind):
+def test_anomaly_and_run_refused(kind):
     machine = build(kind)
     with pytest.raises(Anomaly) as excinfo:
         drive(kind, machine, "run", {"screen": "nowhere"}, {})
     assert excinfo.value.kind == "unknown"
-    with pytest.raises(ResumeNotAllowed):
-        drive(kind, machine, "resume", {"screen": "start"}, {})
+    with pytest.raises(MachineAlreadyRan, match="anomaly"):
+        drive(kind, machine, "run", {"screen": "start"}, {})
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])

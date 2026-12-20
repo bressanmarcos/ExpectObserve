@@ -6,15 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- `machine.next(world, ctx)`, on `Machine` and `AsyncMachine`,
+- Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`
+  starts the execution, and calling it again continues it past a
+  handoff pause, with the same fresh budgets, clocks, and cycle
+  numbering `resume()` gave. Once the execution ended, `run()`
+  raises `MachineAlreadyRan`, whose message says how it ended.
+
+- `machine.one_step(world, ctx)`, on `Machine` and `AsyncMachine`,
   runs the execution step by step for debugging: each call
   finishes what the previous one left, then observes until a
   state is confirmed and stops right before its `act()`. It
   returns `None` between steps, and `Finished` or `Paused` as
   `run()` does. `every_observation=True` also stops at unknown
   observations and before an anomaly raises. `run()` continues a
-  stepped execution, and a handoff pause continues through
-  `resume()` or `next()`.
+  stepped execution, and either call continues a handoff pause.
 
 ## [0.7.0]
 

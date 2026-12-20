@@ -156,7 +156,7 @@ def test_unsubscribe_removes_only_that_registration() -> None:
     stop()
     stop()
     ctx["approved"] = True
-    assert machine.resume(world, ctx, poll=0) == Finished("sent")
+    assert machine.run(world, ctx, poll=0) == Finished("sent")
     assert seen == [1, 1, 1, 2]
 
 

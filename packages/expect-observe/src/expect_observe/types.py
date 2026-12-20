@@ -187,7 +187,7 @@ class NearMiss:
 
 @dataclass(frozen=True)
 class Finished:
-    """The execution ended in ``state``. There is nothing to resume.
+    """The execution ended in ``state``. There is nothing to continue.
 
     Attributes:
         state: Name of the state the execution ended in: a final state, a
@@ -206,9 +206,8 @@ class Paused:
     """The execution paused at a handoff state, waiting on the caller.
 
     The machine declares the pause and the need; the caller decides
-    the channel and the wait, then continues the same execution with
-    :meth:`Machine.resume` or
-    :meth:`AsyncMachine.resume`, unless an ``on_handoff`` callback already
+    the channel and the wait, then continues the same execution by
+    calling ``run()`` again, unless an ``on_handoff`` callback already
     resolved the pause inside the call.
 
     Attributes:
@@ -226,7 +225,7 @@ class Paused:
 
 
 RunResult = Finished | Paused
-"""What ``run()`` and ``resume()`` return: ended, or paused at a handoff."""
+"""What ``run()`` returns: ended, or paused at a handoff."""
 
 
 @dataclass(frozen=True)
@@ -345,7 +344,8 @@ class Observation:
     Attributes:
         machine: Name of the machine that observed.
         cycle: Cycle number in this stretch of the execution, from 1.
-            ``resume()`` starts a new stretch, so numbering restarts.
+            Continuing a handoff pause starts a new stretch, so
+            numbering restarts.
         candidates: States still in the tie after priority,
             history, and expectation broke it as far as they
             could, in declaration order. Empty is unknown, one is
@@ -412,7 +412,8 @@ class Cycle:
     Attributes:
         machine: Name of the machine that ran the cycle.
         cycle: Cycle number in this stretch of the execution, from 1.
-            ``resume()`` starts a new stretch, so numbering restarts.
+            Continuing a handoff pause starts a new stretch, so
+            numbering restarts.
         observed: State confirmed by observation this cycle, or
             ``None`` when no state was confirmed: an unknown cycle,
             or an observation anomaly such as ``ambiguous``.

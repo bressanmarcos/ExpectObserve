@@ -44,7 +44,7 @@ class RunSettings:
 
     The sync machine fills it with a plain ``sleep`` for
     :func:`run_cycles`, and the async one with an awaitable one for
-    :func:`run_cycles_async`. ``step`` is set by ``next()``, which
+    :func:`run_cycles_async`. ``step`` is set by ``one_step()``, which
     stops once a state is confirmed for its action, and with
     ``every_observation`` at every observation.
     """
@@ -485,7 +485,7 @@ def _emit_cycle(
     Marked emitted before the call, so a strict subscriber that
     raises is never retried: it ends the run, loudly, instead of a
     journal silently missing cycles. An execution that ends this way
-    cannot resume, like any other failure inside the loop.
+    never continues, like any other failure inside the loop.
     """
     if not cycle or record is None or record.emitted:
         return

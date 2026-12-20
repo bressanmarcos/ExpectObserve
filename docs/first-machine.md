@@ -177,7 +177,7 @@ executions learned survives in the store, not in the machine. See
 
 ## Step by step
 
-To debug, `next()` runs the same execution one step at a time.
+To debug, `one_step()` runs the same execution one step at a time.
 Each call finishes what the previous one left, usually the action
 of the state it stopped in, then observes until a state is
 confirmed and stops right before its `act()`. It returns `None`
@@ -211,8 +211,8 @@ class Sent(State):
 
 machine = Machine("steps", states=[Form(), Sent()])
 world = {"stage": "form"}
-print(machine.next(world, {}, poll=0))  # None: observed form, not submitted
-print(machine.next(world, {}, poll=0))  # submitting, then Finished(state='sent')
+print(machine.one_step(world, {}, poll=0))  # None: observed form, not submitted
+print(machine.one_step(world, {}, poll=0))  # submitting, then Finished(state='sent')
 ```
 
 Between calls the world and the context are yours to inspect or
@@ -222,6 +222,6 @@ unknown cycles until a state is confirmed. Pass
 `every_observation=True` to stop after every observation instead,
 unknown ones included, and before an anomaly the observation earned
 raises. `run()` continues a stepped execution at full speed, and a
-handoff pause continues through `resume()` or `next()`.
+handoff pause continues through either call.
 
 Next: [Evidence and context](evidence-and-context.md).

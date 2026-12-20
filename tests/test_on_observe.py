@@ -246,7 +246,7 @@ def test_resume_reports_observations_with_fresh_numbering() -> None:
     paused = machine.run(world, ctx, poll=0)
     assert paused.state == "gate"
     ctx["code"] = "123456"
-    result = machine.resume(world, ctx, poll=0)
+    result = machine.run(world, ctx, poll=0)
 
     assert isinstance(result, Finished)
     assert [(o.cycle, o.observed) for o in seen] == [

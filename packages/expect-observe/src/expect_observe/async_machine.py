@@ -6,7 +6,6 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from expect_observe._core import Entry
 from expect_observe._loop import (
     RunSettings,
     matched_states_async,
@@ -36,7 +35,7 @@ class AsyncMachine(MachineBase):
     :func:`asyncio.sleep`, and the ``on_*`` subscribers are async
     callbacks.
     Everything else is the same execution semantics, decided by the same
-    core: one execution per machine, handoff pauses, ``resume()``,
+    core: one execution per machine, handoff pauses, stepping,
     perpetual mode, guards, store, and diagrams.
 
     Evidence collection is sequential by design: detectors run one
@@ -253,11 +252,11 @@ class AsyncMachine(MachineBase):
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
 
         The async twin of :meth:`Machine.run`, with the same execution
-        semantics: one execution per machine, a second call raises
-        :class:`MachineAlreadyRan` even while paused, handoff states
-        pause with a declared need, and perpetual mode rests until
-        stopped. Only the loop differs: evidence, actions, the
-        subscribers, and sleeping are awaited.
+        semantics: one execution per machine, continued by a later
+        call past a handoff pause or after :meth:`one_step`, a call
+        after it ended raises :class:`MachineAlreadyRan`, and
+        perpetual mode rests until stopped. Only the loop differs:
+        evidence, actions, the subscribers, and sleeping are awaited.
 
         Args:
             world: The observed object passed to ``detect()`` and
@@ -284,9 +283,7 @@ class AsyncMachine(MachineBase):
             need when the execution paused there.
 
         Raises:
-            MachineAlreadyRan: If this machine already ran, including
-                while paused at a handoff, unless :meth:`next` stopped
-                it between steps.
+            MachineAlreadyRan: If the execution of this machine ended.
             Anomaly: As in :meth:`Machine.run`.
             CallbackFailed: As in :meth:`Machine.run`.
             DashboardNotInstalled: As in :meth:`Machine.run`. The
@@ -299,7 +296,6 @@ class AsyncMachine(MachineBase):
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL.
         """
         result = await self._execute(
-            "run",
             world,
             ctx,
             dashboard,
@@ -310,77 +306,10 @@ class AsyncMachine(MachineBase):
                 sleep=sleep,
             ),
         )
-        assert result is not None  # only next() stops between steps
+        assert result is not None  # only one_step() stops between steps
         return result
 
-    async def resume(
-        self,
-        world: Any,
-        ctx: Any,
-        poll: float = 3.0,
-        max_cycles: int | None = 1000,
-        should_stop: Callable[[], bool] | None = None,
-        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        dashboard: bool | str = False,
-    ) -> RunResult:
-        """Continue an execution paused at a handoff state.
-
-        The async twin of :meth:`Machine.resume`: the same execution
-        continues on the same state instances, the first observation
-        rediscovers the current state, a change since the pause is
-        recorded from the handoff state, and the act budget and
-        timeout clock start fresh.
-
-        Args:
-            world: The observed object, as in :meth:`run`.
-            ctx: Context shared with detectors and actions, usually
-                updated with the human input.
-            poll: Seconds to pause between cycles, handed to
-                ``sleep``.
-            max_cycles: Hard cap on cycles in this resumed stretch.
-                ``None`` turns the cap off.
-            should_stop: Optional callable checked after each
-                observation. Returning true ends the execution cleanly and
-                forfeits any later resume.
-            sleep: Awaitable pause callback, as in :meth:`run`.
-            dashboard: As in :meth:`run`, including the reused
-                ``run_id`` and a reporter closed when the call ends.
-
-        Returns:
-            :class:`Finished` with the ending state, or
-            :class:`Paused` when the execution pauses at the next handoff.
-
-        Raises:
-            ResumeNotAllowed: If the execution is not paused at a handoff.
-            Anomaly: As in :meth:`run`.
-            CallbackFailed: As in :meth:`run`.
-            DashboardNotInstalled: As in :meth:`run`. The pause
-                survives a missing extra.
-            DashboardUnreachable: As in :meth:`run`. The pause
-                survives a missing dashboard.
-            ValueError: If ``max_cycles`` is not positive, ``poll``
-                is negative, or ``dashboard`` is a URL that is not
-                http or https.
-                The pause survives a rejected argument.
-            TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL. The
-                pause survives a rejected argument.
-        """
-        result = await self._execute(
-            "resume",
-            world,
-            ctx,
-            dashboard,
-            RunSettings(
-                poll=poll,
-                max_cycles=max_cycles,
-                should_stop=should_stop,
-                sleep=sleep,
-            ),
-        )
-        assert result is not None  # only next() stops between steps
-        return result
-
-    async def next(
+    async def one_step(
         self,
         world: Any,
         ctx: Any,
@@ -393,7 +322,7 @@ class AsyncMachine(MachineBase):
     ) -> RunResult | None:
         """Run the execution one step: up to the next action, not into it.
 
-        The async twin of :meth:`Machine.next`: each call finishes
+        The async twin of :meth:`Machine.one_step`: each call finishes
         what the previous one left, then observes until a state is
         confirmed and stops right before its ``act()``, or after
         every observation with ``every_observation``.
@@ -427,7 +356,6 @@ class AsyncMachine(MachineBase):
             TypeError: As in :meth:`Machine.run`.
         """
         return await self._execute(
-            "next",
             world,
             ctx,
             dashboard,
@@ -443,7 +371,6 @@ class AsyncMachine(MachineBase):
 
     async def _execute(
         self,
-        entry: Entry,
         world: Any,
         ctx: Any,
         dashboard: bool | str,
@@ -461,7 +388,7 @@ class AsyncMachine(MachineBase):
         else:
             watching = nullcontext()
 
-        run = self._core.begin(entry, settings.poll, settings.max_cycles)
+        run = self._core.begin(settings.poll, settings.max_cycles)
 
         async with watching:
             return await run_cycles_async(

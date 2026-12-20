@@ -18,13 +18,13 @@ function that assembles a fresh :class:`Machine` on every call::
     def build_machine() -> Machine:
         return Machine("demo", states=[Loading(), Ready()])
 
-A machine carries one execution. A second ``run()`` raises
+A machine carries one execution. Once it ended, ``run()`` raises
 :class:`MachineAlreadyRan`: call the builder again for another execution, so
 state instances and their per-execution fields start clean. The one pause
 inside an execution is a handoff: when a ``handoff`` state returns ``Done()``,
 the machine declares a pause and what it needs, and the caller decides
 the channel and the wait. Without an ``on_handoff`` callback the call
-returns :class:`Paused` and :meth:`Machine.resume` continues the same
+returns :class:`Paused` and calling ``run()`` again continues the same
 execution on the same state instances once the human has acted; with one,
 the callback resolves the pause inside the call. An execution that ends
 returns :class:`Finished`. The machine knows no channel and no human
@@ -79,7 +79,7 @@ machine, and the machine knows none of them.
 A machine is observable. ``machine.on_observe(callback)`` and its
 siblings, ``on_cycle``, ``on_unknown``, ``on_anomaly``, and
 ``on_handoff``, subscribe a callback and return the function that
-unsubscribes it. Subscribers stay across ``run()`` and ``resume()``
+unsubscribes it. Subscribers stay across calls
 and are called in registration order. By default a subscriber's
 exception is logged and ignored; one subscribed with
 ``suppress=False`` stops the run, after every subscriber of the
@@ -102,7 +102,7 @@ alike. What to do with it, such as writing a journal, belongs to
 the caller; the library opens no file, and without a subscriber
 nothing is timed or built.
 
-``dashboard=True`` on ``run()`` or ``resume()`` reports the execution
+``dashboard=True`` on ``run()`` or ``one_step()`` reports the execution
 to a dashboard already running on the default local URL, started
 with ``python -m expect_observe_dashboard``. A run never starts
 one. A URL names another dashboard. The dashboard is a
@@ -128,7 +128,6 @@ from expect_observe.errors import (
     DashboardUnreachable,
     MachineAlreadyRan,
     NoActiveRun,
-    ResumeNotAllowed,
 )
 from expect_observe.machine import Machine
 from expect_observe.runtime import Runtime, get_runtime
@@ -180,7 +179,6 @@ __all__ = [
     "ObservedEvidence",
     "Outcome",
     "Paused",
-    "ResumeNotAllowed",
     "RunResult",
     "Runtime",
     "State",

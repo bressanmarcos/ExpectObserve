@@ -45,7 +45,7 @@ class StateDefinition:
         handoff: Whether this state hands control back to a human.
             Returning ``Done()`` from a handoff state pauses the execution:
             the call returns :class:`Paused` unless an ``on_handoff``
-            callback resolves the pause, and ``resume()`` continues
+            callback resolves the pause, and ``run()`` continues
             the same execution later.
         need: What a handoff state needs from outside the machine,
             declared in plain words, such as ``"one-time code"``.

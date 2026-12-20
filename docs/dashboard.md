@@ -30,7 +30,7 @@ page works offline and loads nothing from a CDN.
 ## Watch from run()
 
 Start the dashboard, then pass `dashboard` to `run()` or
-`resume()`. A run never starts a dashboard. It reports to one that
+`one_step()`. A run never starts a dashboard. It reports to one that
 is already running:
 
 ```bash
@@ -41,7 +41,7 @@ That command listens on `http://127.0.0.1:8765`, where
 `dashboard=True` reports. A URL reports to a dashboard listening
 there. `dashboard` is `True`, `False`, or a URL. The run asks the target's `/healthz` first: when no dashboard answers,
 or something else answers, it raises `DashboardUnreachable` and
-does not start, and a handoff pause stays intact for `resume()`.
+does not start, and a handoff pause stays intact for the next call.
 A dashboard that stops mid-run only loses the later records.
 Localhost is the
 default on purpose: state and check names come from the watched
@@ -59,8 +59,8 @@ The declared snapshot is sent automatically. The dashboard
 subscribes to `on_observe` and `on_cycle` for the length of the
 call, after your own subscribers, so yours are called first and
 both see every event. `run_id` is generated the first
-time watching is on and stored on the machine. `resume()` reuses
-it, so a handoff and its continuation are one execution on the
+time watching is on and stored on the machine. Every later call
+of the execution reuses it, so a handoff and its continuation are one execution on the
 page. Each call builds its own reporter and closes that reporter
 when the call ends, including when the call raises, after a short
 flush. The dashboard keeps running.
@@ -169,14 +169,14 @@ picks a free port and `server.url` reports it.
 execution ended, bounded by a short timeout: a dead dashboard
 returns `False` instead of holding the process. There is no
 separate flush. One reporter reports one execution. It stays
-subscribed through `run()` and every `resume()` of that
+subscribed through every call of that
 execution; close it after the last call, and the execution stays
 whole, ordered by the reporter's own
 sequence even though cycle numbers restart. A closed reporter
 does not reopen. To report a later stretch from a new reporter,
 pass the old one's `run_id` and `seq` to it. `dashboard=` does
 exactly that: it closes its reporter at the end of each call, and
-the reporter `resume()` creates continues the same `run_id` after
+the reporter the next call creates continues the same `run_id` after
 the last sequence, so the page still shows one execution. Another
 execution, from a fresh machine, gets a new reporter.
 

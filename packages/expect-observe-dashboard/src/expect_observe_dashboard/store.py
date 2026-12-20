@@ -104,7 +104,7 @@ class DashboardStore:
                 run.closed = True
             elif records:
                 # A later batch for this run_id continues the execution,
-                # for example resume() after a handoff pause. The
+                # for example run() again after a handoff pause. The
                 # previous reporter closed only its own queue.
                 run.closed = False
             run.updated_at = time.time()

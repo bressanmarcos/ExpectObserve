@@ -4,7 +4,7 @@ The ``awaiting_code`` state carries ``handoff=True`` and its ``act()``
 returns ``Done()`` while no code is available, so ``run()`` returns
 ``Paused`` declaring the state and its need. The machine knows no
 channel and no human time: the caller collects the code however it
-likes, puts it in the context, and calls ``resume()`` on the same
+likes, puts it in the context, and calls ``run()`` again on the same
 machine, or passes an ``on_handoff`` callback to resolve the pause
 inside the call. All values here are placeholders.
 """
@@ -17,7 +17,7 @@ from expect_observe import Done, Evidence, Expect, Machine, State
 
 
 def main() -> None:
-    """Run until the code prompt, supply a code, and resume to the inbox."""
+    """Run until the code prompt, supply a code, and run on to the inbox."""
     machine = build_machine()
     page = FakePage()
     ctx: dict[str, Any] = {
@@ -30,9 +30,9 @@ def main() -> None:
     print(paused)
 
     # A human reads the code from their mailbox or authenticator app.
-    # The handoff was a pause, so the same machine resumes the job.
+    # The handoff was a pause, so the same machine continues the job.
     ctx["code"] = "000000"
-    print(machine.resume(page, ctx, poll=0).state)
+    print(machine.run(page, ctx, poll=0).state)
 
 
 def build_machine() -> Machine:

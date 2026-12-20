@@ -239,7 +239,7 @@ the action.
 
 Every `on_*` method works the same way. It returns the function
 that unsubscribes the callback, and the subscription stays on the
-machine across `run()` and `resume()` until then. Subscribers are
+machine across calls until then. Subscribers are
 called in registration order. By default an exception from one is
 logged on the `expect_observe` logger and the run goes on. Pass
 `suppress=False` to make it stop the run instead: every
@@ -310,7 +310,8 @@ log by construction.
 Its fields:
 
 - `machine`, `cycle`: which machine, and the turn number in this
-  stretch of the execution, from 1. `resume()` renumbers.
+  stretch of the execution, from 1. Continuing a handoff pause
+  renumbers.
 - `observed`: the confirmed state, or `None` when none was
   confirmed, as on an unknown or ambiguous turn.
 - `matched`: every state whose `detect()` matched, before

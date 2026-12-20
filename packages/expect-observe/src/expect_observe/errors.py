@@ -52,17 +52,17 @@ class CallbackFailed(Exception):
 
 
 class MachineAlreadyRan(RuntimeError):
-    """A machine was asked to run a second time.
+    """A machine was asked to run again after its execution ended.
 
     A machine carries one execution: its state instances carry per-execution
     fields, and reusing them for another execution would smuggle stale state
     into it. Build a fresh machine for another execution, typically by
-    calling the builder function that assembled this one again. The
-    refusal also applies while the execution is paused at a handoff: that
-    pause continues through :meth:`Machine.resume` or
-    :meth:`AsyncMachine.resume`, never a second
-    ``run()``. Observed transitions learned by earlier executions survive
-    recreation through the ``store`` file, when one is configured.
+    calling the builder function that assembled this one again. An
+    execution paused at a handoff, or stopped between steps by
+    ``one_step()``, has not ended: ``run()`` and ``one_step()``
+    continue it. Observed transitions learned by earlier executions
+    survive recreation through the ``store`` file, when one is
+    configured.
     """
 
 
@@ -80,7 +80,7 @@ class NoActiveRun(RuntimeError):
 class DashboardNotInstalled(RuntimeError):
     """The dashboard extra is not installed, so the run did not start.
 
-    ``dashboard`` on ``run()`` or ``resume()`` needs the separate
+    ``dashboard`` on ``run()`` or ``one_step()`` needs the separate
     ``expect-observe-dashboard`` distribution. The core install does
     not include it. Install the extra, then run again.
     """
@@ -99,20 +99,9 @@ class DashboardNotInstalled(RuntimeError):
 class DashboardUnreachable(RuntimeError):
     """No dashboard answered at the ``dashboard`` target, so the run did not start.
 
-    ``run()`` and ``resume()`` never start a dashboard. They check
+    ``run()`` and ``one_step()`` never start a dashboard. They check
     that one is running before the machine moves, and refuse when
     nothing answers or the answer is not a dashboard. Start one with
     ``python -m expect_observe_dashboard``, or pass the URL of one
     that is running.
-    """
-
-
-class ResumeNotAllowed(RuntimeError):
-    """A machine was asked to resume without a handoff pause.
-
-    ``resume()`` continues an execution paused at a handoff state, and only
-    that. Before any run, after a final state, after ``Done()`` in a
-    state that is not a handoff, after an anomaly, and after a stop
-    request, the execution is over or never started: build a fresh machine
-    through the builder for another execution.
     """
