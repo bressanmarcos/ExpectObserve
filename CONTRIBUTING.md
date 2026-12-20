@@ -67,6 +67,10 @@ pull request.
   come before private ones.
 - **Docstrings and typing:** Google style docstrings on public
   modules, classes, and methods, and typed public APIs.
+- **World and context:** `world` and `ctx` belong to the user. The
+  library never reads, writes, inspects, copies, or serializes them;
+  it only hands them to `detect()`, `act()`, and the user's own
+  callbacks.
 - **Language:** code, docs, and commit messages in English.
 - **Fixtures:** placeholders only. No real credentials, profiles,
   screenshots, or personal identifiers, in code or in tests.
