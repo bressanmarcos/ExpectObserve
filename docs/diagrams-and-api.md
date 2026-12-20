@@ -116,8 +116,9 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
   `detector_errors`, `act_ms`. Writing a journal from it belongs
   to the caller; without a subscriber nothing is timed or built.
   See [Evidence and context](evidence-and-context.md).
-- `CallbackFailed`: an `ExceptionGroup` of what the subscribers
-  registered with `suppress=False` raised; it ends the run.
+- `CallbackFailed`: ends the run when subscribers registered with
+  `suppress=False` raised; its `__cause__` is an `ExceptionGroup`
+  of their exceptions.
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.

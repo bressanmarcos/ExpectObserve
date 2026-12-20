@@ -1,7 +1,5 @@
 """Named failures a machine can raise instead of guessing."""
 
-from collections.abc import Sequence
-
 from expect_observe.types import NearMiss
 
 # Quoted by DashboardNotInstalled. The core install does not include
@@ -44,16 +42,13 @@ class Anomaly(Exception):
         self.near_misses = near_misses
 
 
-class CallbackFailed(ExceptionGroup[Exception]):
+class CallbackFailed(Exception):
     """Callbacks registered with ``suppress=False`` raised, so the run stopped.
 
-    Every callback of the event ran first; the exceptions of the ones
-    that do not suppress are grouped here, in registration order.
+    Every callback of the event ran first. Its ``__cause__`` is an
+    ``ExceptionGroup`` of what the ones that do not suppress raised,
+    in registration order.
     """
-
-    def derive(self, excs: Sequence[Exception]) -> "CallbackFailed":
-        """Keep the type when the group is split, as by ``except*``."""
-        return CallbackFailed(self.message, excs)
 
 
 class MachineAlreadyRan(RuntimeError):

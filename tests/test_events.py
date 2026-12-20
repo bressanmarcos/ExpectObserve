@@ -133,19 +133,10 @@ def test_strict_failures_run_every_subscriber_then_raise_together() -> None:
         machine.run(world, {}, poll=0)
 
     assert calls == ["first", "quiet", "second"]
-    assert isinstance(failed.value, ExceptionGroup)
-    assert [type(exc) for exc in failed.value.exceptions] == [
-        RuntimeError,
-        ValueError,
-    ]
+    cause = failed.value.__cause__
+    assert isinstance(cause, ExceptionGroup)
+    assert [type(exc) for exc in cause.exceptions] == [RuntimeError, ValueError]
     assert world == {"stage": "form"}
-
-
-def test_a_split_group_keeps_its_type() -> None:
-    group = CallbackFailed("on_cycle callback failed", [RuntimeError(), KeyError()])
-    matched, rest = group.split(RuntimeError)
-    assert isinstance(matched, CallbackFailed)
-    assert isinstance(rest, CallbackFailed)
 
 
 def test_unsubscribe_removes_only_that_registration() -> None:
@@ -256,6 +247,8 @@ def test_async_strict_subscribers_run_concurrently_and_raise_together() -> None:
             await machine.run({"stage": "form"}, {}, poll=0)
 
         assert order == ["a start", "b start", "a end", "b end"]
-        assert [str(exc) for exc in failed.value.exceptions] == ["a", "b"]
+        cause = failed.value.__cause__
+        assert isinstance(cause, ExceptionGroup)
+        assert [str(exc) for exc in cause.exceptions] == ["a", "b"]
 
     asyncio.run(main())

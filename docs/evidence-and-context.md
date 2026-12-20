@@ -243,9 +243,9 @@ machine across `run()` and `resume()` until then. Subscribers are
 called in registration order. By default an exception from one is
 logged on the `expect_observe` logger and the run goes on. Pass
 `suppress=False` to make it stop the run instead: every
-subscriber of that event still runs, then `CallbackFailed`, an
-`ExceptionGroup` of what the strict subscribers raised, ends the
-run, before the action in the case of `on_observe`. On
+subscriber of that event still runs, then `CallbackFailed`, raised
+from an `ExceptionGroup` of what the strict subscribers raised,
+ends the run, before the action in the case of `on_observe`. On
 `AsyncMachine` all subscribers of an event run concurrently with
 `asyncio.gather`.
 

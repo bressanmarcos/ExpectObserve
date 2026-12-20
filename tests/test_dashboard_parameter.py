@@ -278,7 +278,9 @@ def test_strict_user_callback_stops_the_run_and_the_dashboard_still_reports() ->
         machine.on_cycle(on_cycle)
         with pytest.raises(CallbackFailed) as failed:
             machine.run({"stage": "form"}, {}, poll=0, dashboard=server.url)
-        assert [str(exc) for exc in failed.value.exceptions] == ["user broke"]
+        cause = failed.value.__cause__
+        assert isinstance(cause, ExceptionGroup)
+        assert [str(exc) for exc in cause.exceptions] == ["user broke"]
         assert ("observe", "form") in seen
         assert ("cycle", "form") in seen
         runs = get_json(f"{server.url}/api/runs")["runs"]

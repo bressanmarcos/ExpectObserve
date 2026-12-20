@@ -20,8 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Its exception is logged on the `expect_observe` logger and the
   run goes on. Subscribe with `suppress=False` to stop the run
   instead: every subscriber of the event still runs, then the new
-  `CallbackFailed`, an `ExceptionGroup` of what the strict
-  subscribers raised, ends it.
+  `CallbackFailed`, raised from an `ExceptionGroup` of what the
+  strict subscribers raised, ends it.
 
 - Breaking: the machine never reads the context. A truthy
   `"stop"` or `"should_stop"` key, or attribute of that name, in

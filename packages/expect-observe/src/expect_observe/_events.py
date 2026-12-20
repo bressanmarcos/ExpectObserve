@@ -6,8 +6,9 @@ every subscriber of the moment: one after another in registration
 order on a sync machine, all at once with :func:`asyncio.gather` on
 an async one. A subscriber that suppresses has its exception logged
 and ignored; the exceptions of the others are collected while the
-rest still run, then raised together, in registration order, as
-:class:`CallbackFailed`, which ends the run.
+rest still run, then grouped, in registration order, in an
+``ExceptionGroup`` that causes the :class:`CallbackFailed` ending the
+run.
 """
 
 import asyncio
@@ -105,7 +106,8 @@ class Subscribers:
             else:
                 errors.append(outcome)
         if errors:
-            raise CallbackFailed(f"on_{self._event} callback failed", errors)
+            message = f"on_{self._event} callback failed"
+            raise CallbackFailed(message) from ExceptionGroup(message, errors)
         return results
 
 
