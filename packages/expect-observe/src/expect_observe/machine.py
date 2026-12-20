@@ -3,13 +3,13 @@
 import time
 from collections.abc import Callable, Iterable
 from contextlib import nullcontext
-from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Self
 
 import expect_observe._loop as loop
 from expect_observe._core import Core
+from expect_observe._events import Events
 from expect_observe.errors import Anomaly, DashboardNotInstalled
 from expect_observe.state import State, StateDefinition
 from expect_observe.types import (
@@ -83,6 +83,7 @@ class MachineBase:
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
         )
+        self._events = Events()
         self._dashboard_execution: Any = None
 
     @property
@@ -400,19 +401,134 @@ class Machine(MachineBase):
         """
         return loop.matched_states(self._core, world, ctx)
 
+    def on_observe(
+        self, callback: Callable[[Observation], object], suppress: bool = True
+    ) -> Callable[[], None]:
+        """Subscribe to every observation, reported before ``act()`` runs.
+
+        The callback gets the frozen :class:`Observation` once the
+        evidence is decided, so a watcher shows the current state, or
+        the lack of one, without waiting for the cycle to finish.
+        Every turn reports: the surviving candidates say which, none
+        for unknown, one for the confirmed state, several still tied
+        for ambiguous, with evidence and near misses attached either
+        way. It fires for final and stopped cycles too, before
+        reobservation, and before an anomaly the turn earned is
+        raised. Without a subscriber nothing is copied or built.
+
+        Subscribers are called in registration order, and stay
+        subscribed across ``run()`` and ``resume()`` until removed.
+
+        Args:
+            callback: Called with each :class:`Observation`.
+            suppress: Whether an exception from ``callback`` is logged
+                on the ``expect_observe`` logger and ignored. With
+                ``False`` it stops the run before the action, after
+                the other subscribers ran, as :class:`CallbackFailed`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.observe.add(callback, suppress)
+
+    def on_cycle(
+        self, callback: Callable[[Cycle], object], suppress: bool = True
+    ) -> Callable[[], None]:
+        """Subscribe to every finished turn of the loop.
+
+        The callback gets the frozen :class:`Cycle` record: observed
+        state, matched states, evidence, expectation, outcome,
+        detector times and error type names, and action time. It
+        fires once on every way out of a cycle, unknown, aborted
+        reobservation, final, paused, and anomaly included, before
+        the unknown, anomaly, and handoff events and the pause between
+        cycles. Writing a journal from it is the caller's job; the
+        library opens no file. Without a subscriber nothing is timed,
+        copied, or built. Cycle numbering restarts in each
+        ``resume()`` stretch.
+
+        Args:
+            callback: Called with each :class:`Cycle`.
+            suppress: As in :meth:`on_observe`. A failed cycle is
+                never reported again.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.cycle.add(callback, suppress)
+
+    def on_unknown(
+        self, callback: Callable[[UnknownState], object], suppress: bool = True
+    ) -> Callable[[], None]:
+        """Subscribe to unknown episodes, on their first cycle.
+
+        The callback gets the :class:`UnknownState` declaration once per
+        episode. Without a subscriber the episode warns on the
+        ``expect_observe`` logger. Either way the execution rides
+        through up to ``unknown_grace_cycles`` unknown cycles before
+        the ``unknown`` anomaly.
+
+        Args:
+            callback: Called with each :class:`UnknownState`.
+            suppress: As in :meth:`on_observe`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.unknown.add(callback, suppress)
+
+    def on_anomaly(
+        self, callback: Callable[[Anomaly], object], suppress: bool = True
+    ) -> Callable[[], None]:
+        """Subscribe to anomalies, called before the anomaly is raised.
+
+        For example, to capture a screenshot for debugging. The
+        anomaly still ends the run.
+
+        Args:
+            callback: Called with each :class:`Anomaly`.
+            suppress: As in :meth:`on_observe`. A strict subscriber
+                that raises ends the run with :class:`CallbackFailed`
+                instead of the anomaly.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.anomaly.add(callback, suppress)
+
+    def on_handoff(
+        self, callback: Callable[[Paused], object], suppress: bool = True
+    ) -> Callable[[], None]:
+        """Subscribe to handoff pauses, to resolve them inside the call.
+
+        The callback gets the :class:`Paused` declaration and owns the
+        channel and the wait: message the human, block, poll, then put
+        the answer where the states read it, usually ``ctx``, and
+        return true to continue the execution inside the same
+        ``run()`` or ``resume()``, with the act budget and timeout
+        clock fresh and the state rediscovered by observation. The
+        pause is resolved when any subscriber returns true. Otherwise,
+        or without a subscriber, the call returns :class:`Paused` and
+        :meth:`resume` continues later.
+
+        Args:
+            callback: Called with each :class:`Paused`.
+            suppress: As in :meth:`on_observe`. A suppressed failure
+                counts as not resolving the pause.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.handoff.add(callback, suppress)
+
     def run(
         self,
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], None] = time.sleep,
-        on_handoff: Callable[[Paused], bool] | None = None,
-        on_unknown: Callable[[UnknownState], None] | None = None,
-        on_cycle: Callable[[Cycle], None] | None = None,
-        on_observe: Callable[[Observation], None] | None = None,
         dashboard: bool | str = False,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
@@ -443,10 +559,16 @@ class Machine(MachineBase):
         destination. ``Done`` ends the execution, except in a
         ``handoff`` state, where it pauses the execution: the machine
         declares the pause and the state's ``need``, and the caller
-        decides the channel and the wait. Without ``on_handoff`` the
-        call returns :class:`Paused` and :meth:`resume` continues
-        later. With it, the callback resolves the pause inside this
-        call. The machine knows no channel and no human time.
+        decides the channel and the wait. Without an
+        :meth:`on_handoff` subscriber the call returns :class:`Paused`
+        and :meth:`resume` continues later. With one, the subscriber
+        resolves the pause inside this call. The machine knows no
+        channel and no human time.
+
+        Callbacks are not arguments: subscribe them on the machine
+        with :meth:`on_observe`, :meth:`on_cycle`, :meth:`on_unknown`,
+        :meth:`on_anomaly`, and :meth:`on_handoff`, before this call
+        or between stretches.
 
         A perpetual machine needs no final state: it cycles and rests
         until the caller stops it, still within this single execution, with
@@ -468,9 +590,6 @@ class Machine(MachineBase):
                 context, ends the execution like ``should_stop`` does.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised, for example to capture
-                a screenshot for debugging.
             max_cycles: Hard cap on cycles before an anomaly. ``None``
                 turns the cap off, for a perpetual execution bounded by the
                 stop signal instead.
@@ -485,55 +604,6 @@ class Machine(MachineBase):
                 that world's event loop, for example a browser
                 page's own timed wait. The framework itself knows
                 no page API.
-            on_handoff: Optional callback invoked with the
-                :class:`Paused` declaration when a handoff state
-                pauses the execution. It owns the channel and the wait:
-                message the human, block, poll, then put the answer
-                where the states read it, usually ``ctx``, and return
-                true to continue the execution inside this call, with the
-                act budget and timeout clock fresh and the state
-                rediscovered by observation. Returning false leaves
-                the execution paused: this call returns the
-                :class:`Paused` and :meth:`resume` continues later.
-                Without a callback every handoff pause returns
-                :class:`Paused` at once.
-            on_unknown: Optional callback invoked once per unknown
-                episode, on its first cycle, with the
-                :class:`UnknownState` declaration. Without it the
-                episode warns on the ``expect_observe`` logger. Either
-                way the execution rides through up to
-                ``unknown_grace_cycles`` unknown cycles before the
-                ``unknown`` anomaly.
-            on_cycle: Optional callback invoked once per cycle with
-                the frozen :class:`Cycle` record of that turn:
-                observed state, matched states, evidence, expectation,
-                outcome, detector times and error type names, and
-                action time. It fires on every way out of a cycle,
-                unknown, aborted reobservation, final, paused, and
-                anomaly included, before ``on_unknown``,
-                ``on_anomaly``, ``on_handoff``, and the pause
-                between cycles. Writing a journal from it is the
-                caller's job; the library opens no file. Without a
-                callback nothing is timed, copied, or built. A
-                callback that raises ends the run and is never
-                retried.
-            on_observe: Optional callback invoked once per
-                observation with the frozen :class:`Observation`,
-                after the evidence is decided and before ``act()``
-                runs, so a watcher shows the current state, or the
-                lack of one, without waiting for the cycle to
-                finish. Every turn reports: the surviving
-                candidates say which, none for unknown, one for
-                the confirmed state, several still tied for
-                ambiguous, with evidence and near misses attached
-                either way, and ``kind`` and ``observed`` derived
-                from the candidates. It fires for final and
-                stopped cycles too, before reobservation, which
-                may still abort the action when the state is
-                already gone, and before an anomaly the turn
-                earned is raised. Without a callback nothing is
-                copied or built. A callback that raises ends the
-                run before the action, like ``on_cycle``.
             dashboard: Where to show this run: ``True``, ``False``, or
                 a URL. ``False``, the default, leaves watching off:
                 the dashboard package is not imported and the run
@@ -551,14 +621,14 @@ class Machine(MachineBase):
                 Several executions may report to that same host.
                 The server separates them
                 by ``run_id``. The declared snapshot is sent
-                automatically. ``on_observe`` and ``on_cycle`` still
-                run: the caller's callback and the dashboard are
-                both called, and the first exception is raised again
-                after both. The ``run_id`` is generated the first
-                time watching is on, stored on the machine, and
-                reused by :meth:`resume`. Each call builds its own
-                reporter and closes it when the call ends, including
-                an anomaly or any other exception, flushing with a
+                automatically. The dashboard subscribes to
+                :meth:`on_observe` and :meth:`on_cycle` after the
+                caller's subscribers, for this call only. The
+                ``run_id`` is generated the first time watching is
+                on, stored on the machine, and reused by
+                :meth:`resume`. Each call builds its own reporter
+                and closes it when the call ends, including an
+                anomaly or any other exception, flushing with a
                 short timeout. If the dashboard extra is
                 not installed, :class:`DashboardNotInstalled` is
                 raised and the run does not start.
@@ -575,6 +645,9 @@ class Machine(MachineBase):
                 ambiguous observation, state timeout,
                 act budget exhaustion, an undeclared transition in
                 strict mode, or exceeding ``max_cycles``.
+            CallbackFailed: If a subscriber registered with
+                ``suppress=False`` raised. The other subscribers of
+                that event ran first.
             DashboardNotInstalled: If ``dashboard`` is set and the
                 extra is not installed. The run does not start.
             DashboardUnreachable: If no dashboard answers at the
@@ -591,14 +664,9 @@ class Machine(MachineBase):
             dashboard,
             loop.RunSettings(
                 poll=poll,
-                on_anomaly=on_anomaly,
                 max_cycles=max_cycles,
                 should_stop=should_stop,
                 sleep=sleep,
-                on_handoff=on_handoff,
-                on_unknown=on_unknown,
-                on_cycle=on_cycle,
-                on_observe=on_observe,
             ),
         )
 
@@ -607,14 +675,9 @@ class Machine(MachineBase):
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], None] = time.sleep,
-        on_handoff: Callable[[Paused], bool] | None = None,
-        on_unknown: Callable[[UnknownState], None] | None = None,
-        on_cycle: Callable[[Cycle], None] | None = None,
-        on_observe: Callable[[Observation], None] | None = None,
         dashboard: bool | str = False,
     ) -> RunResult:
         """Continue an execution paused at a handoff state.
@@ -627,8 +690,9 @@ class Machine(MachineBase):
         wait it chooses. ``resume()`` then continues the same execution on
         the same state instances, so what ``self`` carries survives
         the pause. Several handoffs in one execution are fine: each pause
-        takes its own ``resume()``, or an ``on_handoff`` callback
-        resolves it inside the call.
+        takes its own ``resume()``, or an :meth:`on_handoff`
+        subscriber resolves it inside the call. Subscribers stay on
+        the machine across the pause.
 
         The first observation rediscovers the current state from the
         world instead of assuming the handoff state still holds, and
@@ -644,8 +708,6 @@ class Machine(MachineBase):
                 the run context updated with the human input.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised.
             max_cycles: Hard cap on cycles in this resumed stretch.
                 ``None`` turns the cap off.
             should_stop: Optional callable checked after each
@@ -653,17 +715,6 @@ class Machine(MachineBase):
                 forfeits any later resume.
             sleep: Pause callback called with ``poll`` seconds
                 between cycles, as in :meth:`run`.
-            on_handoff: Optional callback resolving a further handoff
-                pause inside this call, as in :meth:`run`. Returning
-                false, or no callback, returns :class:`Paused` again.
-            on_unknown: Optional unknown-episode callback, as in
-                :meth:`run`.
-            on_cycle: Optional per-cycle callback, as in
-                :meth:`run`. Cycle numbering restarts in this
-                stretch.
-            on_observe: Optional per-observation callback, as in
-                :meth:`run`. Cycle numbering restarts in this
-                stretch.
             dashboard: As in :meth:`run`. The ``run_id`` generated
                 on the first watched stretch is reused, so this
                 pause and the continuation are one execution. This
@@ -679,6 +730,7 @@ class Machine(MachineBase):
                 it never ran, ended at a final state or ``Done``
                 outside a handoff, raised an anomaly, or was stopped.
             Anomaly: As in :meth:`run`.
+            CallbackFailed: As in :meth:`run`.
             DashboardNotInstalled: As in :meth:`run`. The pause
                 survives a missing extra.
             DashboardUnreachable: As in :meth:`run`. The pause
@@ -697,14 +749,9 @@ class Machine(MachineBase):
             dashboard,
             loop.RunSettings(
                 poll=poll,
-                on_anomaly=on_anomaly,
                 max_cycles=max_cycles,
                 should_stop=should_stop,
                 sleep=sleep,
-                on_handoff=on_handoff,
-                on_unknown=on_unknown,
-                on_cycle=on_cycle,
-                on_observe=on_observe,
             ),
         )
 
@@ -729,21 +776,14 @@ class Machine(MachineBase):
             url = watch.resolve_url(dashboard)
             if self._dashboard_execution is None:
                 self._dashboard_execution = watch.DashboardExecution()
-            watching = watch.watch_sync(
-                self._dashboard_execution,
-                self.snapshot,
-                url,
-                settings.on_observe,
-                settings.on_cycle,
-            )
+            watching = watch.watch_sync(self._dashboard_execution, self, url)
         else:
-            watching = nullcontext((settings.on_observe, settings.on_cycle))
+            watching = nullcontext()
 
         run = self._core.begin(resuming, settings.poll, settings.max_cycles)
 
-        with watching as (on_observe, on_cycle):
-            settings = replace(settings, on_observe=on_observe, on_cycle=on_cycle)
-            return loop.run_cycles(self._core, world, ctx, run, settings)
+        with watching:
+            return loop.run_cycles(self._core, self._events, world, ctx, run, settings)
 
 
 def import_dashboard() -> ModuleType:

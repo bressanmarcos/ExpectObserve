@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import nullcontext
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +32,8 @@ class AsyncMachine(MachineBase):
     async, such as Playwright's async page: states subclass
     :class:`AsyncState` with coroutine ``detect()`` and ``act()``,
     the pause between cycles is an awaitable ``sleep`` defaulting to
-    :func:`asyncio.sleep`, and ``on_handoff`` is an async callback.
+    :func:`asyncio.sleep`, and the ``on_*`` subscribers are async
+    callbacks.
     Everything else is the same execution semantics, decided by the same
     core: one execution per machine, handoff pauses, ``resume()``,
     perpetual mode, guards, store, and diagrams.
@@ -144,19 +144,109 @@ class AsyncMachine(MachineBase):
         """
         return await matched_states_async(self._core, world, ctx)
 
+    def on_observe(
+        self,
+        callback: Callable[[Observation], Awaitable[object]],
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Subscribe to every observation, as in :meth:`Machine.on_observe`.
+
+        The callback is awaited. Subscribers that suppress run
+        concurrently with :func:`asyncio.gather`; the others run one
+        after another, in registration order, alongside them.
+
+        Args:
+            callback: Async callable awaited with each
+                :class:`Observation`.
+            suppress: As in :meth:`Machine.on_observe`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.observe.add(callback, suppress)
+
+    def on_cycle(
+        self,
+        callback: Callable[[Cycle], Awaitable[object]],
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Subscribe to every finished turn, as in :meth:`Machine.on_cycle`.
+
+        Awaited and ordered as in :meth:`on_observe`.
+
+        Args:
+            callback: Async callable awaited with each :class:`Cycle`.
+            suppress: As in :meth:`Machine.on_observe`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.cycle.add(callback, suppress)
+
+    def on_unknown(
+        self,
+        callback: Callable[[UnknownState], Awaitable[object]],
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Subscribe to unknown episodes, as in :meth:`Machine.on_unknown`.
+
+        Awaited and ordered as in :meth:`on_observe`.
+
+        Args:
+            callback: Async callable awaited with each
+                :class:`UnknownState`.
+            suppress: As in :meth:`Machine.on_observe`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.unknown.add(callback, suppress)
+
+    def on_anomaly(
+        self,
+        callback: Callable[[Anomaly], Awaitable[object]],
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Subscribe to anomalies, as in :meth:`Machine.on_anomaly`.
+
+        Awaited and ordered as in :meth:`on_observe`.
+
+        Args:
+            callback: Async callable awaited with each :class:`Anomaly`.
+            suppress: As in :meth:`Machine.on_anomaly`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.anomaly.add(callback, suppress)
+
+    def on_handoff(
+        self,
+        callback: Callable[[Paused], Awaitable[object]],
+        suppress: bool = True,
+    ) -> Callable[[], None]:
+        """Subscribe to handoff pauses, as in :meth:`Machine.on_handoff`.
+
+        Awaited and ordered as in :meth:`on_observe`. The pause is
+        resolved when any subscriber returns true.
+
+        Args:
+            callback: Async callable awaited with each :class:`Paused`.
+            suppress: As in :meth:`Machine.on_handoff`.
+
+        Returns:
+            The function that unsubscribes this callback.
+        """
+        return self._events.handoff.add(callback, suppress)
+
     async def run(
         self,
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
-        on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
-        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
         dashboard: bool | str = False,
     ) -> RunResult:
         """Run cycles until a final state, ``Done``, a stop, or an anomaly.
@@ -166,7 +256,7 @@ class AsyncMachine(MachineBase):
         :class:`MachineAlreadyRan` even while paused, handoff states
         pause with a declared need, and perpetual mode rests until
         stopped. Only the loop differs: evidence, actions, the
-        handoff callback, and sleeping are awaited.
+        subscribers, and sleeping are awaited.
 
         Args:
             world: The observed object passed to ``detect()`` and
@@ -176,8 +266,6 @@ class AsyncMachine(MachineBase):
                 :meth:`Machine.run`.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised.
             max_cycles: Hard cap on cycles before an anomaly. ``None``
                 turns the cap off.
             should_stop: Optional callable checked after each
@@ -186,37 +274,9 @@ class AsyncMachine(MachineBase):
                 seconds between cycles. The default is
                 :func:`asyncio.sleep`. Pass a world-specific pause
                 when waiting must pump that world's event loop.
-            on_handoff: Optional async callback invoked with the
-                :class:`Paused` declaration when a handoff state
-                pauses the execution. It owns the channel and the wait and
-                returns true to continue inside this call, or false
-                to stay paused for :meth:`resume`. Without a callback
-                every handoff pause returns :class:`Paused` at once.
-            on_unknown: Optional async callback invoked once per
-                unknown episode, on its first cycle, as in
-                :meth:`Machine.run`. Without it the episode warns on
-                the ``expect_observe`` logger.
-            on_cycle: Optional async callback invoked once per cycle
-                with the frozen :class:`Cycle` record, awaited like
-                ``on_unknown`` and ``on_handoff``, on every way out
-                of a cycle and before the other callbacks, as in
-                :meth:`Machine.run`. Without it nothing is timed,
-                copied, or built. A callback that raises ends the
-                run and is never retried.
-            on_observe: Optional async callback invoked once per
-                observation with the frozen :class:`Observation`,
-                awaited after the evidence is decided and before
-                ``act()`` runs, as in :meth:`Machine.run`. Every
-                turn reports, unknown and ambiguous included,
-                with the surviving candidates saying which.
-                Without it nothing is copied or built; a callback
-                that raises ends the run before the action.
             dashboard: As in :meth:`Machine.run`. The reporter is
                 the async one, and its queue is closed with
-                ``await`` when the call ends, anomaly included. The
-                local server, when this call starts one, is the same
-                threaded server a sync machine would start. No
-                browser is opened.
+                ``await`` when the call ends, anomaly included.
 
         Returns:
             :class:`Finished` with the ending state, or
@@ -227,6 +287,7 @@ class AsyncMachine(MachineBase):
             MachineAlreadyRan: If this machine already ran, including
                 while paused at a handoff.
             Anomaly: As in :meth:`Machine.run`.
+            CallbackFailed: As in :meth:`Machine.run`.
             DashboardNotInstalled: As in :meth:`Machine.run`. The
                 run does not start.
             DashboardUnreachable: As in :meth:`Machine.run`. The
@@ -243,14 +304,9 @@ class AsyncMachine(MachineBase):
             dashboard,
             RunSettings(
                 poll=poll,
-                on_anomaly=on_anomaly,
                 max_cycles=max_cycles,
                 should_stop=should_stop,
                 sleep=sleep,
-                on_handoff=on_handoff,
-                on_unknown=on_unknown,
-                on_cycle=on_cycle,
-                on_observe=on_observe,
             ),
         )
 
@@ -259,14 +315,9 @@ class AsyncMachine(MachineBase):
         world: Any,
         ctx: Any,
         poll: float = 3.0,
-        on_anomaly: Callable[[Anomaly], None] | None = None,
         max_cycles: int | None = 1000,
         should_stop: Callable[[], bool] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        on_handoff: Callable[[Paused], Awaitable[bool]] | None = None,
-        on_unknown: Callable[[UnknownState], Awaitable[None]] | None = None,
-        on_cycle: Callable[[Cycle], Awaitable[None]] | None = None,
-        on_observe: Callable[[Observation], Awaitable[None]] | None = None,
         dashboard: bool | str = False,
     ) -> RunResult:
         """Continue an execution paused at a handoff state.
@@ -283,24 +334,12 @@ class AsyncMachine(MachineBase):
                 updated with the human input.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
-            on_anomaly: Optional callback invoked with each observation
-                anomaly before it is re-raised.
             max_cycles: Hard cap on cycles in this resumed stretch.
                 ``None`` turns the cap off.
             should_stop: Optional callable checked after each
                 observation. Returning true ends the execution cleanly and
                 forfeits any later resume.
             sleep: Awaitable pause callback, as in :meth:`run`.
-            on_handoff: Optional async callback resolving a further
-                handoff pause inside this call, as in :meth:`run`.
-            on_unknown: Optional async unknown-episode callback, as
-                in :meth:`run`.
-            on_cycle: Optional async per-cycle callback, as in
-                :meth:`run`. Cycle numbering restarts in this
-                stretch.
-            on_observe: Optional async per-observation callback,
-                as in :meth:`run`. Cycle numbering restarts in
-                this stretch.
             dashboard: As in :meth:`run`, including the reused
                 ``run_id`` and a reporter closed when the call ends.
 
@@ -311,6 +350,7 @@ class AsyncMachine(MachineBase):
         Raises:
             ResumeNotAllowed: If the execution is not paused at a handoff.
             Anomaly: As in :meth:`run`.
+            CallbackFailed: As in :meth:`run`.
             DashboardNotInstalled: As in :meth:`run`. The pause
                 survives a missing extra.
             DashboardUnreachable: As in :meth:`run`. The pause
@@ -329,14 +369,9 @@ class AsyncMachine(MachineBase):
             dashboard,
             RunSettings(
                 poll=poll,
-                on_anomaly=on_anomaly,
                 max_cycles=max_cycles,
                 should_stop=should_stop,
                 sleep=sleep,
-                on_handoff=on_handoff,
-                on_unknown=on_unknown,
-                on_cycle=on_cycle,
-                on_observe=on_observe,
             ),
         )
 
@@ -356,18 +391,13 @@ class AsyncMachine(MachineBase):
             url = await asyncio.to_thread(watch.resolve_url, dashboard)
             if self._dashboard_execution is None:
                 self._dashboard_execution = watch.DashboardExecution()
-            watching = watch.watch_async(
-                self._dashboard_execution,
-                self.snapshot,
-                url,
-                settings.on_observe,
-                settings.on_cycle,
-            )
+            watching = watch.watch_async(self._dashboard_execution, self, url)
         else:
-            watching = nullcontext((settings.on_observe, settings.on_cycle))
+            watching = nullcontext()
 
         run = self._core.begin(resuming, settings.poll, settings.max_cycles)
 
-        async with watching as (on_observe, on_cycle):
-            settings = replace(settings, on_observe=on_observe, on_cycle=on_cycle)
-            return await run_cycles_async(self._core, world, ctx, run, settings)
+        async with watching:
+            return await run_cycles_async(
+                self._core, self._events, world, ctx, run, settings
+            )

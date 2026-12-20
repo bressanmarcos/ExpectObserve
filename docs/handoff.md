@@ -51,8 +51,8 @@ print(machine.resume(page, ctx, poll=0).state)
 
 ## Resolve inside the call
 
-When the caller can answer right away, `on_handoff` resolves the
-pause without returning:
+When the caller can answer right away, an `on_handoff` subscriber
+resolves the pause without returning:
 
 ```python
 from expect_observe import Done, Expect, Machine, State
@@ -92,11 +92,13 @@ def collect_code(paused):
 
 
 machine = Machine("login", states=[CodePrompt(), Inbox()])
-result = machine.run({"screen": "code"}, ctx, poll=0, on_handoff=collect_code)
+machine.on_handoff(collect_code)
+result = machine.run({"screen": "code"}, ctx, poll=0)
 print(result.state)
 ```
 
-Return `True` to continue, `False` to stay paused. The machine
+Return `True` to continue, `False` to stay paused. With several
+subscribers, any one returning `True` continues. The machine
 declares the pause and the need only: channel, wait, and approval
 policy belong to the caller. Full example:
 [login_with_code.py](../examples/login_with_code.py).

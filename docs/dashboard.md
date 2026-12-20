@@ -55,10 +55,10 @@ the argument missing pays nothing for it. If the extra is not
 installed, `DashboardNotInstalled` names the install command and
 the run does not start.
 
-The declared snapshot is sent automatically. `on_observe` and
-`on_cycle`, when you pass them, still run: yours is called, then
-the dashboard, and if either raises the other still runs. The
-first exception is raised again. `run_id` is generated the first
+The declared snapshot is sent automatically. The dashboard
+subscribes to `on_observe` and `on_cycle` for the length of the
+call, after your own subscribers, so yours are called first and
+both see every event. `run_id` is generated the first
 time watching is on and stored on the machine. `resume()` reuses
 it, so a handoff and its continuation are one execution on the
 page. Each call builds its own reporter and closes that reporter
@@ -101,10 +101,11 @@ print(result.state)
 
 ## Owning the reporter
 
-A reporter is an `on_observe` and `on_cycle` callback. It only
-enqueues and returns. `on_observe` runs after the state is decided
-and before `act()`, so the page can light that state while the
-cycle is still open. `on_cycle` then replaces the same turn with
+A reporter takes the machine and subscribes to its `on_observe`
+and `on_cycle`. Each subscriber only enqueues and returns.
+`on_observe` fires after the state is decided and before `act()`,
+so the page can light that state while the cycle is still open.
+`on_cycle` then replaces the same turn with
 the finished cycle: outcome, detector times, and errors. A
 separate thread posts batches, so a slow or missing dashboard
 never takes time from the machine and never raises into its run.
@@ -113,14 +114,13 @@ A full queue drops the oldest record and counts the drop in
 `/api/runs`. The page does not show it. `dashboard=` on `run()`
 builds this reporter for you. Use it yourself when you want to own the queue.
 
-The reporter never receives the machine. It receives the declared
-shape as data, `machine.snapshot()`: a frozen, serializable
+The reporter keeps nothing of the machine but data. It takes the
+declared shape once, `machine.snapshot()`: a frozen, serializable
 `MachineSnapshot` with states, declared transitions and labels,
 priorities, final and handoff marks, and the near-miss
 sensitivity, sent with the first batch so the page can draw
-states and edges never visited. The dashboard package knows no
-machine. Callback values and a snapshot are the whole coupling, and
-`run(dashboard=...)` is what takes the snapshot and passes it in.
+states and edges never visited. After that, the events it
+subscribed to are the whole coupling.
 
 ```python
 import json
@@ -152,14 +152,8 @@ class Sent(State):
 
 server = DashboardServer(port=0).start()
 machine = Machine("demo", states=[Form(), Sent()])
-reporter = DashboardReporter(machine.snapshot(), url=server.url)
-result = machine.run(
-    {"stage": "form"},
-    ctx={},
-    poll=0,
-    on_observe=reporter,
-    on_cycle=reporter,
-)
+reporter = DashboardReporter(machine, url=server.url)
+result = machine.run({"stage": "form"}, ctx={}, poll=0)
 reporter.close()
 with urllib.request.urlopen(f"{server.url}/api/runs") as response:
     runs = json.loads(response.read())["runs"]
@@ -171,12 +165,13 @@ server.stop()
 the command runs, for opening the page from an execution. Port `0`
 picks a free port and `server.url` reports it.
 
-`close()` posts the last records and marks the execution ended,
-bounded by a short timeout: a dead dashboard returns `False`
-instead of holding the process. There is no separate flush.
-One reporter reports one execution. Pass it to `run()` and every
-`resume()` of that execution, then close it after the last call,
-and the execution stays whole, ordered by the reporter's own
+`close()` unsubscribes, posts the last records, and marks the
+execution ended, bounded by a short timeout: a dead dashboard
+returns `False` instead of holding the process. There is no
+separate flush. One reporter reports one execution. It stays
+subscribed through `run()` and every `resume()` of that
+execution; close it after the last call, and the execution stays
+whole, ordered by the reporter's own
 sequence even though cycle numbers restart. A closed reporter
 does not reopen. To report a later stretch from a new reporter,
 pass the old one's `run_id` and `seq` to it. `dashboard=` does
@@ -185,18 +180,10 @@ the reporter `resume()` creates continues the same `run_id` after
 the last sequence, so the page still shows one execution. Another
 execution, from a fresh machine, gets a new reporter.
 
-On `AsyncMachine`, `AsyncDashboardReporter` is the twin: the async
-callbacks enqueue and return, a separate task posts, and
-`await reporter.close()` posts the rest. It takes the same snapshot and
-the same `url`, and the same `on_observe` plus `on_cycle` pair.
+On `AsyncMachine`, `AsyncDashboardReporter` is the twin: it takes
+the async machine, its async subscribers enqueue and return, a
+separate task posts, and `await reporter.close()` posts the rest.
 
-The snapshot is optional. `DashboardReporter(url=server.url)`, or no
-argument for the default local server, reports observations and
-cycles only: the
-page then draws the states and moves observation actually
-reached, expected edges from outcomes, and every other observed
-move dynamic. What the snapshot adds is the declared half:
-unvisited states and edges, labels, and final and handoff marks.
 Priorities and the near-miss sensitivity travel in the snapshot,
 and the page does not draw them.
 
@@ -211,9 +198,10 @@ and the page does not draw them.
   Click one to watch it. A reload keeps the last execution
   selected while that execution is still on the page.
 - The graph: declared, drawn from the snapshot the reporter sends
-  with its first batch, states, labels, final and handoff marks, declared transitions with their labels; or
-  observed only, derived from observations when no snapshot was
-  reported. The page places states in columns by depth, left to
+  with its first batch, states, labels, final and handoff marks,
+  declared transitions with their labels; or observed only,
+  derived from observations when a client posted records without a
+  snapshot. The page places states in columns by depth, left to
   right, so the first view has separated nodes and edges. A graph
   that would not fit at a readable size wraps onto the next row.
   Small graphs stay at their designed size. The frame opens at the
@@ -271,10 +259,9 @@ and the page does not draw them.
 Executions and their records are kept in memory, bounded, newest
 kept: `DashboardStore(max_runs=..., max_records_per_run=...)`.
 Nothing is persisted: restart the server and the page starts
-empty. With `on_observe`, the page can show the decided state
+empty. Through `on_observe`, the page shows the decided state
 before `act()` finishes. The finished cycle then fills the
-outcome. Passing only `on_cycle` still works, and then the page
-lags the machine by at most one cycle.
+outcome.
 
 A longer run with overlapping states, unknown cycles, and an
 ambiguous stop is [desk_limits.py](../examples/desk_limits.py).

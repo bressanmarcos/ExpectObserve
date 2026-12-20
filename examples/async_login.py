@@ -27,7 +27,8 @@ async def main() -> None:
         ctx["code"] = "000000"
         return True
 
-    result = await machine.run(page, ctx, poll=0, on_handoff=collect_code)
+    machine.on_handoff(collect_code)
+    result = await machine.run(page, ctx, poll=0)
     print(result.state)
 
 

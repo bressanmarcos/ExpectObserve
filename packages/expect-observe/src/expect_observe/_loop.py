@@ -10,22 +10,21 @@ steps that do not call user code are shared helpers at the bottom.
 
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
 from expect_observe._core import Core, CycleRecord, RunState
+from expect_observe._events import Events, Subscribers
 from expect_observe.errors import Anomaly
 from expect_observe.runtime import Runtime, runtime_scope
 from expect_observe.state import AsyncState, State, detect_arity
 from expect_observe.types import (
-    Cycle,
     Detection,
     Observation,
     Paused,
     RunResult,
     StateName,
-    UnknownState,
     outcome_label,
 )
 
@@ -36,24 +35,20 @@ _logger = logging.getLogger("expect_observe")
 class RunSettings:
     """What one ``run()`` or ``resume()`` call asked for, besides world and context.
 
-    The sync machine fills it with plain callbacks for
-    :func:`run_cycles`, and the async one with awaitable ones for
+    The sync machine fills it with a plain ``sleep`` for
+    :func:`run_cycles`, and the async one with an awaitable one for
     :func:`run_cycles_async`.
     """
 
     poll: float
     max_cycles: int | None
     sleep: Callable[[float], Any]
-    on_anomaly: Callable[[Anomaly], None] | None
     should_stop: Callable[[], bool] | None
-    on_handoff: Callable[[Paused], Any] | None
-    on_unknown: Callable[[UnknownState], Any] | None
-    on_cycle: Callable[[Cycle], Any] | None
-    on_observe: Callable[[Observation], Any] | None
 
 
 def run_cycles(
     core: Core,
+    events: Events,
     world: Any,
     ctx: Any,
     run: RunState,
@@ -62,32 +57,32 @@ def run_cycles(
     """The loop: collect evidence, act, callback, sleep.
 
     Every decision comes from the core; this loop only sequences
-    the calls that leave the library. With ``on_cycle``, each turn
-    fills a cycle record as it unfolds and emits it exactly once on
-    every way out, before the other callbacks and the pause between
-    cycles. Without it, no record exists and nothing is copied.
+    the calls that leave the library. With an ``on_cycle``
+    subscriber, each turn fills a cycle record as it unfolds and
+    emits it exactly once on every way out, before the other events
+    and the pause between cycles. Without one, no record exists and
+    nothing is copied.
     """
     try:
         while settings.max_cycles is None or run.cycles < settings.max_cycles:
             run.cycles += 1
-            record = _new_record(run, settings)
+            record = _new_record(run, events)
             try:
                 matched = matched_states(core, world, ctx, run, record)
                 _note_matched(core, record, matched)
                 decision = core.observation(run, matched)
                 if record is not None:
                     record.observed = decision.current
-                _emit_observation(core, settings.on_observe, run, decision.candidates)
+                _emit_observation(core, events.observe, run, decision.candidates)
                 if decision.anomaly is not None:
-                    _emit_cycle(core, settings.on_cycle, record)
-                    if settings.on_anomaly:
-                        settings.on_anomaly(decision.anomaly)
+                    _emit_cycle(core, events.cycle, record)
+                    events.anomaly.emit(decision.anomaly)
                     raise decision.anomaly
                 if decision.unknown is not None:
-                    _emit_cycle(core, settings.on_cycle, record)
+                    _emit_cycle(core, events.cycle, record)
                     if decision.unknown.cycles == 1:
-                        if settings.on_unknown is not None:
-                            settings.on_unknown(decision.unknown)
+                        if events.unknown:
+                            events.unknown.emit(decision.unknown)
                         else:
                             _logger.warning("%s", decision.unknown.message)
                     settings.sleep(settings.poll)
@@ -97,7 +92,7 @@ def run_cycles(
                 core.observe_decision(run, current)
                 finished = core.pre_act(current, ctx, settings.should_stop)
                 if finished is not None:
-                    _emit_cycle(core, settings.on_cycle, record)
+                    _emit_cycle(core, events.cycle, record)
                     return finished
                 state = cast("State", core.states[current])
                 if core.reobserve_enabled(current):
@@ -111,7 +106,7 @@ def run_cycles(
                         # no budget, and restart observing at once.
                         if record is not None:
                             record.outcome = "aborted"
-                        _emit_cycle(core, settings.on_cycle, record)
+                        _emit_cycle(core, events.cycle, record)
                         continue
                 core.act_guard(run, current)
                 runtime = core.runtime_snapshot(
@@ -127,11 +122,9 @@ def run_cycles(
                 if record is not None:
                     record.outcome = outcome_label(outcome)
                 decision = core.act_decision(run, current, outcome)
-                _emit_cycle(core, settings.on_cycle, record)
+                _emit_cycle(core, events.cycle, record)
                 if isinstance(decision, Paused):
-                    if settings.on_handoff is not None and (
-                        settings.on_handoff(decision)
-                    ):
+                    if any(events.handoff.emit(decision)):
                         core.handoff_resolved(run)
                         continue
                     return core.pause(decision)
@@ -143,7 +136,7 @@ def run_cycles(
                 # that raised: the cycle still reports, once, before
                 # the failure ends the execution. An already emitted
                 # record is not repeated.
-                _emit_cycle(core, settings.on_cycle, record)
+                _emit_cycle(core, events.cycle, record)
                 raise
         raise Anomaly("max_cycles", str(settings.max_cycles))
     except BaseException as exc:
@@ -153,6 +146,7 @@ def run_cycles(
 
 async def run_cycles_async(
     core: Core,
+    events: Events,
     world: Any,
     ctx: Any,
     run: RunState,
@@ -162,7 +156,7 @@ async def run_cycles_async(
     try:
         while settings.max_cycles is None or run.cycles < settings.max_cycles:
             run.cycles += 1
-            record = _new_record(run, settings)
+            record = _new_record(run, events)
             try:
                 matched = await matched_states_async(core, world, ctx, run, record)
                 _note_matched(core, record, matched)
@@ -170,18 +164,17 @@ async def run_cycles_async(
                 if record is not None:
                     record.observed = decision.current
                 await _emit_observation_async(
-                    core, settings.on_observe, run, decision.candidates
+                    core, events.observe, run, decision.candidates
                 )
                 if decision.anomaly is not None:
-                    await _emit_cycle_async(core, settings.on_cycle, record)
-                    if settings.on_anomaly:
-                        settings.on_anomaly(decision.anomaly)
+                    await _emit_cycle_async(core, events.cycle, record)
+                    await events.anomaly.emit_async(decision.anomaly)
                     raise decision.anomaly
                 if decision.unknown is not None:
-                    await _emit_cycle_async(core, settings.on_cycle, record)
+                    await _emit_cycle_async(core, events.cycle, record)
                     if decision.unknown.cycles == 1:
-                        if settings.on_unknown is not None:
-                            await settings.on_unknown(decision.unknown)
+                        if events.unknown:
+                            await events.unknown.emit_async(decision.unknown)
                         else:
                             _logger.warning("%s", decision.unknown.message)
                     await settings.sleep(settings.poll)
@@ -191,7 +184,7 @@ async def run_cycles_async(
                 core.observe_decision(run, current)
                 finished = core.pre_act(current, ctx, settings.should_stop)
                 if finished is not None:
-                    await _emit_cycle_async(core, settings.on_cycle, record)
+                    await _emit_cycle_async(core, events.cycle, record)
                     return finished
                 state = cast("AsyncState", core.states[current])
                 if core.reobserve_enabled(current):
@@ -207,7 +200,7 @@ async def run_cycles_async(
                         # no budget, and restart observing at once.
                         if record is not None:
                             record.outcome = "aborted"
-                        await _emit_cycle_async(core, settings.on_cycle, record)
+                        await _emit_cycle_async(core, events.cycle, record)
                         continue
                 core.act_guard(run, current)
                 runtime = core.runtime_snapshot(
@@ -223,11 +216,9 @@ async def run_cycles_async(
                 if record is not None:
                     record.outcome = outcome_label(outcome)
                 decision = core.act_decision(run, current, outcome)
-                await _emit_cycle_async(core, settings.on_cycle, record)
+                await _emit_cycle_async(core, events.cycle, record)
                 if isinstance(decision, Paused):
-                    if settings.on_handoff is not None and (
-                        await settings.on_handoff(decision)
-                    ):
+                    if any(await events.handoff.emit_async(decision)):
                         core.handoff_resolved(run)
                         continue
                     return core.pause(decision)
@@ -239,7 +230,7 @@ async def run_cycles_async(
                 # that raised: the cycle still reports, once, before
                 # the failure ends the execution. An already emitted
                 # record is not repeated.
-                await _emit_cycle_async(core, settings.on_cycle, record)
+                await _emit_cycle_async(core, events.cycle, record)
                 raise
         raise Anomaly("max_cycles", str(settings.max_cycles))
     except BaseException as exc:
@@ -341,68 +332,67 @@ async def _detect_async(
 
 def _emit_observation(
     core: Core,
-    on_observe: Callable[[Observation], Any] | None,
+    observe: Subscribers,
     run: RunState,
     candidates: tuple[StateName, ...],
 ) -> None:
-    """Hand one observation to the callback, pre-act.
+    """Hand one observation to the subscribers, pre-act.
 
     Every observation reports, confirmed, unknown, or ambiguous:
     the surviving candidates say which, and the evidence and near
-    misses travel either way. Only when the caller passed
-    ``on_observe`` is anything copied or built. A callback that
-    raises ends the run, like ``on_cycle``: a watcher failing
-    silently is worse than a run failing loudly, and the action
-    never runs on a cycle whose observation could not be reported.
+    misses travel either way. Only when someone subscribed to
+    ``on_observe`` is anything copied or built. A strict subscriber
+    that raises ends the run before the action, so the action never
+    runs on a cycle whose observation could not be reported.
     """
-    if on_observe is not None:
-        on_observe(_observation(core, run, candidates))
+    if observe:
+        observe.emit(_observation(core, run, candidates))
 
 
 async def _emit_observation_async(
     core: Core,
-    on_observe: Callable[[Observation], Awaitable[Any]] | None,
+    observe: Subscribers,
     run: RunState,
     candidates: tuple[StateName, ...],
 ) -> None:
     """Async twin of :func:`_emit_observation`."""
-    if on_observe is not None:
-        await on_observe(_observation(core, run, candidates))
+    if observe:
+        await observe.emit_async(_observation(core, run, candidates))
 
 
 def _emit_cycle(
     core: Core,
-    on_cycle: Callable[[Cycle], Any] | None,
+    cycle: Subscribers,
     record: CycleRecord | None,
 ) -> None:
-    """Hand one finished cycle to the callback, exactly once.
+    """Hand one finished cycle to the subscribers, exactly once.
 
-    Marked emitted before the call, so a callback that raises is
-    never retried: it ends the run, loudly, instead of a journal
-    silently missing cycles. An execution that ends this way cannot
-    resume, like any other failure inside the loop.
+    Marked emitted before the call, so a strict subscriber that
+    raises is never retried: it ends the run, loudly, instead of a
+    journal silently missing cycles. An execution that ends this way
+    cannot resume, like any other failure inside the loop.
     """
-    if on_cycle is None or record is None or record.emitted:
+    if not cycle or record is None or record.emitted:
         return
     record.emitted = True
-    on_cycle(record.build(core.name))
+    cycle.emit(record.build(core.name))
 
 
 async def _emit_cycle_async(
     core: Core,
-    on_cycle: Callable[[Cycle], Awaitable[Any]] | None,
+    cycle: Subscribers,
     record: CycleRecord | None,
 ) -> None:
     """Async twin of :func:`_emit_cycle`."""
-    if on_cycle is None or record is None or record.emitted:
+    if not cycle or record is None or record.emitted:
         return
     record.emitted = True
-    await on_cycle(record.build(core.name))
+    await cycle.emit_async(record.build(core.name))
 
 
-def _new_record(run: RunState, settings: RunSettings) -> CycleRecord | None:
-    """A record for this turn when ``on_cycle`` will receive it."""
-    if settings.on_cycle is None:
+def _new_record(run: RunState, events: Events) -> CycleRecord | None:
+    """A record for this turn when an ``on_cycle`` subscriber will receive it."""
+    if not events.cycle:
         return None
     return CycleRecord(cycle=run.cycles, expected=run.expected)
 
@@ -440,7 +430,7 @@ def _note_detect_time(
 def _observation(
     core: Core, run: RunState, candidates: tuple[StateName, ...]
 ) -> Observation:
-    """The observation handed to ``on_observe``."""
+    """The observation handed to the ``on_observe`` subscribers."""
     return Observation(
         machine=core.name,
         cycle=run.cycles,

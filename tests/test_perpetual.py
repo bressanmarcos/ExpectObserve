@@ -217,12 +217,12 @@ def test_anomaly_still_raises_in_perpetual_mode() -> None:
     machine = resting_machine(max_acts_per_state=None)
     seen: list[str] = []
     with pytest.raises(Anomaly) as excinfo:
+        machine.on_anomaly(lambda anomaly: seen.append(anomaly.kind))
         machine.run(
             FakePage("nowhere"),
             {"acts": 0},
             poll=0,
             max_cycles=None,
-            on_anomaly=lambda anomaly: seen.append(anomaly.kind),
         )
     assert excinfo.value.kind == "unknown"
     assert seen == ["unknown"]

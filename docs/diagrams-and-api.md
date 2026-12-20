@@ -66,8 +66,9 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, on_anomaly=None, max_cycles=1000, should_stop=None, sleep=time.sleep, on_handoff=None, on_unknown=None, on_cycle=None, on_observe=None, dashboard=False)` | Run one execution. Returns `Finished` or `Paused`. `dashboard=True` reports it to the dashboard already running on the local default URL. |
+| `machine.run(world, ctx, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Run one execution. Returns `Finished` or `Paused`. `dashboard=True` reports it to the dashboard already running on the local default URL. |
 | `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
+| `machine.on_observe(callback, suppress=True)`, `on_cycle`, `on_unknown`, `on_anomaly`, `on_handoff` | Subscribe a callback to that event; returns the function that unsubscribes it. Subscribers stay across `run()` and `resume()`. With `suppress=False`, a raising subscriber stops the run with `CallbackFailed` after the others ran. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.matched(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
@@ -86,8 +87,8 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
 
 - `Finished(state, unknown_episodes)`: the execution ended.
 - `Paused(state, need, unknown_episodes)`: handoff pause.
-- `UnknownState`: one transient unknown episode, declared through
-  `on_unknown`.
+- `UnknownState`: one transient unknown episode, declared to the
+  `on_unknown` subscribers.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
   `timeout`, `act_budget`, `max_cycles`, plus `detail` and
   `near_misses`.
@@ -101,7 +102,7 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
   `seconds_in_state`. See
   [Evidence and context](evidence-and-context.md).
 - `Observation`: frozen record of one observation, handed to
-  the `on_observe` callback of `run()` and `resume()` after the
+  the `on_observe` subscribers after the
   evidence is decided and before `act()` runs, every turn:
   `machine`, `cycle`, `candidates`, `evidence`, `expected`,
   `near_misses`, with `kind` and `observed` derived from the
@@ -109,12 +110,14 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
   `"confirmed"`, several still tied is `"ambiguous"`. See
   [Evidence and context](evidence-and-context.md).
 - `Cycle`: frozen record of one finished turn, handed to the
-  `on_cycle` callback of `run()` and `resume()` on every way out
+  `on_cycle` subscribers on every way out
   of a cycle: `machine`, `cycle`, `observed`, `matched`,
   `evidence`, `expected`, `outcome`, `detect_ms`,
   `detector_errors`, `act_ms`. Writing a journal from it belongs
-  to the caller; without a callback nothing is timed or built.
+  to the caller; without a subscriber nothing is timed or built.
   See [Evidence and context](evidence-and-context.md).
+- `CallbackFailed`: an `ExceptionGroup` of what the subscribers
+  registered with `suppress=False` raised; it ends the run.
 - `NoActiveRun`: `get_runtime()` called outside a run.
 - `MachineAlreadyRan`: second `run()` on one machine.
 - `ResumeNotAllowed`: `resume()` without a handoff pause.

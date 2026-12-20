@@ -1,19 +1,21 @@
-"""Reporters that turn the two callbacks into dashboard batches.
+"""Reporters that subscribe to a machine and turn its events into dashboard batches.
 
-``DashboardReporter`` is the synchronous callback pair.
-``AsyncDashboardReporter`` is the asynchronous twin. Each one
-encodes the callback value, queues it, and leaves posting to a
-separate thread or task. The machine never waits on the dashboard,
-and a failed post never raises into the run.
+``DashboardReporter`` watches a :class:`Machine`.
+``AsyncDashboardReporter`` is the twin for an :class:`AsyncMachine`.
+Each one takes the machine's snapshot, subscribes to its
+``on_observe`` and ``on_cycle``, queues every event, and leaves
+posting to a separate thread or task. The machine never waits on the
+dashboard, and a failed post never raises into the run.
 """
 
 import asyncio
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
-from expect_observe import Cycle, MachineSnapshot, Observation
+from expect_observe import AsyncMachine, Cycle, Machine, Observation
 from expect_observe_dashboard._queue import ReportQueue
 from expect_observe_dashboard._records import cycle_record, observation_record
 from expect_observe_dashboard._transport import BatchSender, checked_url, post_json
@@ -29,9 +31,11 @@ Short on purpose: a dashboard that is down must not hold the run.
 class _Reporter:
     """Shared queue, sender, and batch post for both reporters."""
 
+    _machine_type: type[Machine | AsyncMachine]
+
     def __init__(
         self,
-        snapshot: MachineSnapshot | None = None,
+        machine: Machine | AsyncMachine,
         *,
         url: str = DEFAULT_DASHBOARD_URL,
         run_id: str | None = None,
@@ -41,11 +45,13 @@ class _Reporter:
         timeout: float = _FLUSH_TIMEOUT,
         sender: BatchSender | None = None,
     ) -> None:
-        """Bind one execution to one dashboard URL.
+        """Watch ``machine`` and report it to one dashboard URL.
+
+        Takes the machine's snapshot now and subscribes to its
+        ``on_observe`` and ``on_cycle`` until :meth:`close`.
 
         Args:
-            snapshot: Declared shape from ``machine.snapshot()``,
-                or ``None`` to report observations and cycles only.
+            machine: The machine to watch.
             url: Base URL of the dashboard server.
             run_id: Identity of this execution on the dashboard. Generated
                 when omitted. Reuse the identity across ``resume()``
@@ -62,24 +68,30 @@ class _Reporter:
             sender: Transport. The default posts JSON over HTTP.
 
         Raises:
-            TypeError: If ``snapshot`` is not a ``MachineSnapshot``
-                or ``None``. Pass ``machine.snapshot()``, not the
-                machine, and pass the server URL as ``url``.
+            TypeError: If ``machine`` is not the kind this reporter
+                watches: a :class:`Machine` for
+                :class:`DashboardReporter`, an :class:`AsyncMachine`
+                for :class:`AsyncDashboardReporter`.
             ValueError: If the URL is not http or https, or a bound
                 is not positive.
         """
+        if not isinstance(machine, self._machine_type):
+            raise TypeError(
+                f"{type(self).__name__} watches a {self._machine_type.__name__}"
+            )
         _checked_bounds(queue_size, batch_size, timeout)
         self._url = checked_url(url)
         self._timeout = timeout
         self._sender = sender or post_json
         self._queue = ReportQueue(
-            _checked_snapshot(snapshot),
+            machine.snapshot(),
             run_id=run_id,
             seq=seq,
             queue_size=queue_size,
             batch_size=batch_size,
         )
         self._start()
+        self._unsubscribe = self._subscribe(machine)
 
     @property
     def run_id(self) -> str:
@@ -103,6 +115,10 @@ class _Reporter:
 
     def _start(self) -> None:
         """Prepare the worker that posts batches."""
+        raise NotImplementedError
+
+    def _subscribe(self, machine: Any) -> Callable[[], None]:
+        """Subscribe to the machine's events; return what unsubscribes."""
         raise NotImplementedError
 
     def _wake(self) -> None:
@@ -168,48 +184,28 @@ def _checked_bounds(queue_size: int, batch_size: int, timeout: float) -> None:
         raise ValueError("timeout must be positive")
 
 
-def _checked_snapshot(snapshot: MachineSnapshot | None) -> MachineSnapshot | None:
-    """Accept a snapshot or ``None``, never a machine or a URL."""
-    if snapshot is not None and not isinstance(snapshot, MachineSnapshot):
-        raise TypeError(
-            "snapshot must be a MachineSnapshot from machine.snapshot() or None"
-        )
-    return snapshot
-
-
 class DashboardReporter(_Reporter):
     """Report a synchronous machine without taking its cycle.
 
-    Pass :meth:`on_observe` and :meth:`on_cycle`, or the reporter
-    itself, as those two callbacks. ``on_observe`` enqueues the
-    decided state before ``act()`` runs. ``on_cycle`` replaces that
-    same turn with the finished cycle. The callback enqueues and
-    returns; a daemon thread posts batches. Call :meth:`close`
-    after the run to flush the last records and mark the execution
-    ended, with a short timeout so a dead dashboard cannot hold
-    the process.
+    Each observation is enqueued as soon as the state is decided,
+    before ``act()`` runs, and the finished cycle replaces that same
+    turn. The subscriber enqueues and returns; a daemon thread posts
+    batches. Call :meth:`close` after the run to unsubscribe, flush
+    the last records, and mark the execution ended, with a short
+    timeout so a dead dashboard cannot hold the process.
     """
 
-    def __call__(self, event: Cycle | Observation) -> None:
-        """Enqueue one observation or cycle. This is both callbacks."""
-        self._enqueue(event)
-
-    def on_observe(self, observation: Observation) -> None:
-        """Enqueue one observation and return immediately."""
-        self._enqueue(observation)
-
-    def on_cycle(self, cycle: Cycle) -> None:
-        """Enqueue one finished cycle and return immediately."""
-        self._enqueue(cycle)
+    _machine_type = Machine
 
     def close(self, timeout: float = _FLUSH_TIMEOUT) -> bool:
-        """Mark the execution ended and flush, bounded by ``timeout``.
+        """Unsubscribe, mark the execution ended, and flush, bounded by ``timeout``.
 
         Returns:
             Whether everything, including the closing batch, was
             posted in time. A dead dashboard returns ``False``
             instead of holding the caller.
         """
+        self._unsubscribe()
         self._queue.mark_closed()
         self._wake()
         deadline = time.monotonic() + timeout
@@ -218,6 +214,17 @@ class DashboardReporter(_Reporter):
                 return False
             time.sleep(0.005)
         return True
+
+    def _subscribe(self, machine: Machine) -> Callable[[], None]:
+        """Enqueue every observation and cycle of ``machine``."""
+        stop_observing = machine.on_observe(self._enqueue)
+        stop_cycling = machine.on_cycle(self._enqueue)
+
+        def unsubscribe() -> None:
+            stop_observing()
+            stop_cycling()
+
+        return unsubscribe
 
     def _start(self) -> None:
         """Start the daemon thread that posts batches."""
@@ -247,33 +254,23 @@ class DashboardReporter(_Reporter):
 class AsyncDashboardReporter(_Reporter):
     """Report an asynchronous machine without taking its cycle.
 
-    Pass :meth:`on_observe` and :meth:`on_cycle`, or the reporter
-    itself, as those two callbacks. The async callback enqueues and
-    returns; a separate task posts batches, with the network call
-    itself in a thread so the event loop never waits on the
-    dashboard. Await :meth:`close` after the run to flush the last
-    records and mark the execution ended.
+    The async subscriber enqueues and returns; a separate task posts
+    batches, with the network call itself in a thread so the event
+    loop never waits on the dashboard. Await :meth:`close` after the
+    run to unsubscribe, flush the last records, and mark the
+    execution ended.
     """
 
-    async def __call__(self, event: Cycle | Observation) -> None:
-        """Enqueue one observation or cycle. This is both callbacks."""
-        self._enqueue(event)
-
-    async def on_observe(self, observation: Observation) -> None:
-        """Enqueue one observation and return without awaiting network."""
-        self._enqueue(observation)
-
-    async def on_cycle(self, cycle: Cycle) -> None:
-        """Enqueue one finished cycle and return without awaiting network."""
-        self._enqueue(cycle)
+    _machine_type = AsyncMachine
 
     async def close(self, timeout: float = _FLUSH_TIMEOUT) -> bool:
-        """Mark the execution ended and flush, bounded by ``timeout``.
+        """Unsubscribe, mark the execution ended, and flush, bounded by ``timeout``.
 
         Returns:
             Whether everything, including the closing batch, was
             posted in time.
         """
+        self._unsubscribe()
         self._queue.mark_closed()
         if self._close_done():
             return True
@@ -285,6 +282,21 @@ class AsyncDashboardReporter(_Reporter):
                 return False
             await asyncio.sleep(0.005)
         return True
+
+    def _subscribe(self, machine: AsyncMachine) -> Callable[[], None]:
+        """Enqueue every observation and cycle of ``machine``."""
+        stop_observing = machine.on_observe(self._report)
+        stop_cycling = machine.on_cycle(self._report)
+
+        def unsubscribe() -> None:
+            stop_observing()
+            stop_cycling()
+
+        return unsubscribe
+
+    async def _report(self, event: Cycle | Observation) -> None:
+        """Enqueue one event without awaiting the network."""
+        self._enqueue(event)
 
     def _start(self) -> None:
         """Defer the posting task until a running loop has work."""

@@ -217,9 +217,9 @@ it stays pure and testable in isolation.
 
 ## Watch the observed state
 
-`on_observe` is for a watcher that should not wait for the cycle
-to finish: pass a callback to `run()` or `resume()` and every
-observation reports one frozen `Observation` after the evidence
+`machine.on_observe(callback)` is for a watcher that should not
+wait for the cycle to finish: every observation reports one
+frozen `Observation` to each subscriber after the evidence
 is decided and before `act()` runs, final and stopped cycles
 included. It carries `machine`, `cycle`, `candidates`,
 `evidence`, `expected`, and `near_misses`, names and booleans
@@ -233,19 +233,30 @@ ambiguous turns report too, evidence and near misses attached,
 which is where a watcher earns its keep: the lost cycle is the
 one worth showing. The observation is the state at inference
 time: reobservation before `act()` may still find it gone and
-abort the action. Without a callback nothing is copied or
-built; a callback that raises ends the run before the action,
-like `on_cycle`. On `AsyncMachine` it is an async callback,
-awaited before the action.
+abort the action. Without a subscriber nothing is copied or
+built. On `AsyncMachine` it is an async callback, awaited before
+the action.
+
+Every `on_*` method works the same way. It returns the function
+that unsubscribes the callback, and the subscription stays on the
+machine across `run()` and `resume()` until then. Subscribers are
+called in registration order. By default an exception from one is
+logged on the `expect_observe` logger and the run goes on. Pass
+`suppress=False` to make it stop the run instead: every
+subscriber of that event still runs, then `CallbackFailed`, an
+`ExceptionGroup` of what the strict subscribers raised, ends the
+run, before the action in the case of `on_observe`. On
+`AsyncMachine` the suppressing subscribers run concurrently with
+`asyncio.gather`, and the strict ones one after another,
+alongside them.
 
 ## Observe every cycle
 
 `get_runtime()` is for a state inside the cycle. `on_cycle` is for
-the caller after it: pass a callback to `run()` or `resume()` and
-every turn of the loop reports one frozen `Cycle`, unknown,
-aborted, final, paused, and anomaly turns included, before
-`on_unknown`, `on_anomaly`, `on_handoff`, and the pause between
-cycles.
+the caller after it: every turn of the loop reports one frozen
+`Cycle` to each subscriber, unknown, aborted, final, paused, and
+anomaly turns included, before the unknown, anomaly, and handoff
+events and the pause between cycles.
 
 ```python
 import io
@@ -283,7 +294,8 @@ def write_cycle(cycle):
 
 
 machine = Machine("demo", states=[Form(), Sent()])
-machine.run({"stage": "form"}, ctx={}, poll=0, on_cycle=write_cycle)
+machine.on_cycle(write_cycle)
+machine.run({"stage": "form"}, ctx={}, poll=0)
 print([json.loads(line)["observed"] for line in journal.getvalue().splitlines()])
 print([json.loads(line)["outcome"] for line in journal.getvalue().splitlines()])
 ```
@@ -330,10 +342,10 @@ observed are all in the record. There is no replay function; the
 recorded data is the format, and the caller builds the replay its
 tests need.
 
-Without `on_cycle`, nothing is timed, copied, or built. With one,
-a callback that raises ends the run and is never retried: a
-journal that fails silently is worse than a run that fails loudly.
-On `AsyncMachine`, `on_cycle` is an async callback, awaited like
-`on_unknown` and `on_handoff`.
+Without an `on_cycle` subscriber, nothing is timed, copied, or
+built. A journal that must not miss a line subscribes with
+`suppress=False`: a failed write then ends the run, loudly, and
+that cycle is never reported again. On `AsyncMachine`, `on_cycle`
+takes an async callback.
 
 Next: [Browser automation](browser-automation.md).

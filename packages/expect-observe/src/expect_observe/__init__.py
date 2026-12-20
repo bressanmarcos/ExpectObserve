@@ -76,21 +76,31 @@ serializable data with no state instance in it. Tests, diagrams,
 auditors, and watchers consume that value without knowing the
 machine, and the machine knows none of them.
 
-Passing ``on_observe`` to ``run()`` or ``resume()`` reports every
-observation as a frozen :class:`Observation` after the evidence
-is decided and before ``act()`` runs, for a watcher that should
-not wait for the cycle to finish. The surviving candidates say
-which turn it was: none is unknown, one is the confirmed state,
-and several still tied is ambiguous, with evidence and near
-misses attached either way.
+A machine is observable. ``machine.on_observe(callback)`` and its
+siblings, ``on_cycle``, ``on_unknown``, ``on_anomaly``, and
+``on_handoff``, subscribe a callback and return the function that
+unsubscribes it. Subscribers stay across ``run()`` and ``resume()``
+and are called in registration order. By default a subscriber's
+exception is logged and ignored; one subscribed with
+``suppress=False`` stops the run, after every subscriber of the
+event ran, with :class:`CallbackFailed`, an ``ExceptionGroup`` of
+what the strict subscribers raised. An async machine gathers the
+suppressing subscribers concurrently.
 
-Passing ``on_cycle`` to ``run()`` or ``resume()`` reports every
-turn of the loop as a frozen :class:`Cycle`: observed state,
-matched states, evidence, expectation, outcome, detector times and
-error type names, and action time, on unknown, aborted, final,
-paused, and anomaly cycles alike. What to do with it, such as
-writing a journal, belongs to the caller; the library opens no
-file, and without a callback nothing is timed or built.
+``on_observe`` reports every observation as a frozen
+:class:`Observation` after the evidence is decided and before
+``act()`` runs, for a watcher that should not wait for the cycle to
+finish. The surviving candidates say which turn it was: none is
+unknown, one is the confirmed state, and several still tied is
+ambiguous, with evidence and near misses attached either way.
+
+``on_cycle`` reports every turn of the loop as a frozen
+:class:`Cycle`: observed state, matched states, evidence,
+expectation, outcome, detector times and error type names, and
+action time, on unknown, aborted, final, paused, and anomaly cycles
+alike. What to do with it, such as writing a journal, belongs to
+the caller; the library opens no file, and without a subscriber
+nothing is timed or built.
 
 ``dashboard=True`` on ``run()`` or ``resume()`` reports the execution
 to a dashboard already running on the default local URL, started
@@ -113,6 +123,7 @@ be turned off explicitly with ``None``.
 from expect_observe.async_machine import AsyncMachine
 from expect_observe.errors import (
     Anomaly,
+    CallbackFailed,
     DashboardNotInstalled,
     DashboardUnreachable,
     MachineAlreadyRan,
@@ -149,6 +160,7 @@ __all__ = [
     "Anomaly",
     "AsyncMachine",
     "AsyncState",
+    "CallbackFailed",
     "Cycle",
     "DashboardNotInstalled",
     "DashboardUnreachable",

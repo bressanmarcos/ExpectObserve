@@ -4,20 +4,20 @@ The core imports this module only when a call passes ``dashboard``,
 so a run that leaves the argument off never loads this package. The
 core resolves the argument with :func:`resolve_url` before the
 execution starts, then wraps its loop in :func:`watch_sync` or
-:func:`watch_async`. Nothing here starts a server: watching reports
-to a dashboard that is already running.
+:func:`watch_async`, whose reporter subscribes to the machine.
+Nothing here starts a server: watching reports to a dashboard that
+is already running.
 """
 
 import json
 import urllib.request
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from types import TracebackType
-from typing import Any, Literal
+from typing import Literal
 
-from expect_observe import Cycle, MachineSnapshot, Observation
+from expect_observe import AsyncMachine, Machine
 from expect_observe.errors import DashboardUnreachable
 from expect_observe_dashboard._transport import checked_url
 from expect_observe_dashboard.reporter import (
@@ -101,28 +101,19 @@ def _unreachable(url: str, reason: str) -> str:
 
 @contextmanager
 def watch_sync(
-    execution: DashboardExecution,
-    snapshot: Callable[[], MachineSnapshot],
-    url: str,
-    on_observe: Callable[[Observation], None] | None,
-    on_cycle: Callable[[Cycle], None] | None,
-) -> Generator[
-    tuple[Callable[[Observation], None] | None, Callable[[Cycle], None] | None]
-]:
-    """Yield the callbacks this stretch runs with, reporting to ``url``.
+    execution: DashboardExecution, machine: Machine, url: str
+) -> Generator[None]:
+    """Report ``machine`` to ``url`` for one stretch of the execution.
 
-    This stretch gets its own reporter, composed after the caller's
-    callbacks, and its queue is flushed when the stretch ends,
+    This stretch gets its own reporter, subscribed after the caller's
+    subscribers, and its queue is flushed when the stretch ends,
     anomaly included.
     """
     reporter = DashboardReporter(
-        snapshot(), url=url, run_id=execution.run_id, seq=execution.seq
+        machine, url=url, run_id=execution.run_id, seq=execution.seq
     )
     try:
-        yield (
-            compose_sync(on_observe, reporter.on_observe),
-            compose_sync(on_cycle, reporter.on_cycle),
-        )
+        yield
     finally:
         try:
             reporter.close()
@@ -130,102 +121,22 @@ def watch_sync(
             execution.seq = reporter.seq
 
 
-def compose_sync(
-    user: Callable[[Any], None] | None,
-    dashboard: Callable[[Any], None],
-) -> Callable[[Any], None]:
-    """Call the user's callback, then the dashboard, then re-raise the first.
-
-    Both run even when the first raises, so a failing watcher still
-    leaves the observation on the dashboard. The exception that
-    happened first is the one the run sees.
-    """
-    if user is None:
-        return dashboard
-
-    def both(event: Any) -> None:
-        first = _FirstError()
-        with first:
-            user(event)
-        with first:
-            dashboard(event)
-        first.reraise()
-
-    return both
-
-
 @asynccontextmanager
 async def watch_async(
-    execution: DashboardExecution,
-    snapshot: Callable[[], MachineSnapshot],
-    url: str,
-    on_observe: Callable[[Observation], Awaitable[None]] | None,
-    on_cycle: Callable[[Cycle], Awaitable[None]] | None,
-) -> AsyncGenerator[
-    tuple[
-        Callable[[Observation], Awaitable[None]] | None,
-        Callable[[Cycle], Awaitable[None]] | None,
-    ]
-]:
+    execution: DashboardExecution, machine: AsyncMachine, url: str
+) -> AsyncGenerator[None]:
     """Async twin of :func:`watch_sync`.
 
     The reporter is the async one, and its queue is closed with
     ``await``.
     """
     reporter = AsyncDashboardReporter(
-        snapshot(), url=url, run_id=execution.run_id, seq=execution.seq
+        machine, url=url, run_id=execution.run_id, seq=execution.seq
     )
     try:
-        yield (
-            compose_async(on_observe, reporter.on_observe),
-            compose_async(on_cycle, reporter.on_cycle),
-        )
+        yield
     finally:
         try:
             await reporter.close()
         finally:
             execution.seq = reporter.seq
-
-
-def compose_async(
-    user: Callable[[Any], Awaitable[None]] | None,
-    dashboard: Callable[[Any], Awaitable[None]],
-) -> Callable[[Any], Awaitable[None]]:
-    """Async twin of :func:`compose_sync`."""
-    if user is None:
-        return dashboard
-
-    async def both(event: Any) -> None:
-        first = _FirstError()
-        with first:
-            await user(event)
-        with first:
-            await dashboard(event)
-        first.reraise()
-
-    return both
-
-
-class _FirstError:
-    """Swallow exceptions across several blocks, keeping the first one."""
-
-    def __init__(self) -> None:
-        self._error: BaseException | None = None
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(
-        self,
-        kind: type[BaseException] | None,
-        error: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> bool:
-        if self._error is None:
-            self._error = error
-        return True
-
-    def reraise(self) -> None:
-        """Raise the first exception, if any block raised."""
-        if self._error is not None:
-            raise self._error
