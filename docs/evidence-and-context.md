@@ -246,9 +246,8 @@ logged on the `expect_observe` logger and the run goes on. Pass
 subscriber of that event still runs, then `CallbackFailed`, an
 `ExceptionGroup` of what the strict subscribers raised, ends the
 run, before the action in the case of `on_observe`. On
-`AsyncMachine` the suppressing subscribers run concurrently with
-`asyncio.gather`, and the strict ones one after another,
-alongside them.
+`AsyncMachine` all subscribers of an event run concurrently with
+`asyncio.gather`.
 
 ## Observe every cycle
 

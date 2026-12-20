@@ -151,9 +151,9 @@ class AsyncMachine(MachineBase):
     ) -> Callable[[], None]:
         """Subscribe to every observation, as in :meth:`Machine.on_observe`.
 
-        The callback is awaited. Subscribers that suppress run
-        concurrently with :func:`asyncio.gather`; the others run one
-        after another, in registration order, alongside them.
+        The callback is awaited. All subscribers of an event run
+        concurrently with :func:`asyncio.gather`; only the failures
+        of those with ``suppress=False`` stop the run.
 
         Args:
             callback: Async callable awaited with each

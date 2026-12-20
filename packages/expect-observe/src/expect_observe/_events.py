@@ -2,10 +2,12 @@
 
 ``machine.on_observe(callback)`` and its siblings add a subscriber and
 return the function that removes it. The loop emits each event to
-every subscriber of the moment, in registration order. A subscriber
-that suppresses has its exception logged and ignored; the exceptions
-of the others are collected while the rest still run, then raised
-together as :class:`CallbackFailed`, which ends the run.
+every subscriber of the moment: one after another in registration
+order on a sync machine, all at once with :func:`asyncio.gather` on
+an async one. A subscriber that suppresses has its exception logged
+and ignored; the exceptions of the others are collected while the
+rest still run, then raised together, in registration order, as
+:class:`CallbackFailed`, which ends the run.
 """
 
 import asyncio
@@ -60,76 +62,56 @@ class Subscribers:
         """Call every subscriber, then raise what the strict ones raised.
 
         Returns:
-            The values the subscribers returned, suppressed failures
-            left out.
+            The values the subscribers returned, in registration
+            order, suppressed failures left out.
 
         Raises:
             CallbackFailed: If a subscriber with ``suppress=False``
                 raised. Every subscriber ran first.
         """
-        results: list[Any] = []
-        errors: list[Exception] = []
-        for subscription in tuple(self._subscriptions):
+        subscriptions = tuple(self._subscriptions)
+        outcomes: list[Any] = []
+        for subscription in subscriptions:
             try:
-                results.append(subscription.callback(event))
+                outcomes.append(subscription.callback(event))
             except Exception as exc:
-                if subscription.suppress:
-                    self._log(exc)
-                else:
-                    errors.append(exc)
-        self._raise(errors)
-        return results
+                outcomes.append(exc)
+        return self._settle(subscriptions, outcomes)
 
     async def emit_async(self, event: Any) -> list[Any]:
-        """Async twin of :meth:`emit`.
-
-        Subscribers that suppress run concurrently, gathered. The
-        strict ones run one after another, in registration order,
-        alongside them.
-        """
+        """Async twin of :meth:`emit`: every subscriber runs concurrently."""
         subscriptions = tuple(self._subscriptions)
-        strict = [s for s in subscriptions if not s.suppress]
-        loose = [s for s in subscriptions if s.suppress]
-        (results, errors), *loose_results = await asyncio.gather(
-            self._in_order(strict, event),
-            *(self._quietly(s, event) for s in loose),
+        outcomes = await asyncio.gather(
+            *(_awaited(s.callback, event) for s in subscriptions),
+            return_exceptions=True,
         )
-        self._raise(errors)
-        return results + [r for r in loose_results if r is not _FAILED]
+        return self._settle(subscriptions, outcomes)
 
-    async def _in_order(
-        self, strict: list[_Subscription], event: Any
-    ) -> tuple[list[Any], list[Exception]]:
-        """Await the strict subscribers in order, collecting their exceptions."""
+    def _settle(
+        self, subscriptions: tuple[_Subscription, ...], outcomes: list[Any]
+    ) -> list[Any]:
+        """Log suppressed failures, raise strict ones, return the values."""
         results: list[Any] = []
         errors: list[Exception] = []
-        for subscription in strict:
-            try:
-                results.append(await subscription.callback(event))
-            except Exception as exc:
-                errors.append(exc)
-        return results, errors
-
-    async def _quietly(self, subscription: _Subscription, event: Any) -> Any:
-        """Await one suppressing subscriber, logging what it raises."""
-        try:
-            return await subscription.callback(event)
-        except Exception as exc:
-            self._log(exc)
-            return _FAILED
-
-    def _log(self, exc: Exception) -> None:
-        """Record a suppressed failure where the run's warnings go."""
-        _logger.warning("an on_%s callback raised", self._event, exc_info=exc)
-
-    def _raise(self, errors: list[Exception]) -> None:
-        """Stop the run with the strict subscribers' exceptions, if any."""
+        for subscription, outcome in zip(subscriptions, outcomes, strict=True):
+            if not isinstance(outcome, BaseException):
+                results.append(outcome)
+            elif not isinstance(outcome, Exception):
+                raise outcome
+            elif subscription.suppress:
+                _logger.warning(
+                    "an on_%s callback raised", self._event, exc_info=outcome
+                )
+            else:
+                errors.append(outcome)
         if errors:
             raise CallbackFailed(f"on_{self._event} callback failed", errors)
+        return results
 
 
-_FAILED = object()
-"""Result of a suppressed failure, left out of the returned values."""
+async def _awaited(callback: Callable[[Any], Any], event: Any) -> Any:
+    """Await one subscriber, so a synchronous raise lands in ``gather``."""
+    return await callback(event)
 
 
 @dataclass

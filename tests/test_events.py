@@ -236,7 +236,7 @@ def test_async_suppressing_subscribers_run_concurrently() -> None:
     assert asyncio.run(main()) == Finished("sent")
 
 
-def test_async_strict_subscribers_run_in_order_and_raise_together() -> None:
+def test_async_strict_subscribers_run_concurrently_and_raise_together() -> None:
     async def main() -> None:
         order: list[str] = []
 
@@ -255,7 +255,7 @@ def test_async_strict_subscribers_run_in_order_and_raise_together() -> None:
         with pytest.raises(CallbackFailed) as failed:
             await machine.run({"stage": "form"}, {}, poll=0)
 
-        assert order == ["a start", "a end", "b start", "b end"]
+        assert order == ["a start", "b start", "a end", "b end"]
         assert [str(exc) for exc in failed.value.exceptions] == ["a", "b"]
 
     asyncio.run(main())

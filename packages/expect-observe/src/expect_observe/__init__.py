@@ -84,8 +84,8 @@ and are called in registration order. By default a subscriber's
 exception is logged and ignored; one subscribed with
 ``suppress=False`` stops the run, after every subscriber of the
 event ran, with :class:`CallbackFailed`, an ``ExceptionGroup`` of
-what the strict subscribers raised. An async machine gathers the
-suppressing subscribers concurrently.
+what the strict subscribers raised. An async machine runs all
+subscribers of an event concurrently with ``asyncio.gather``.
 
 ``on_observe`` reports every observation as a frozen
 :class:`Observation` after the evidence is decided and before

@@ -30,8 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `should_stop=lambda: ctx["done"]`.
 
 - Breaking: on `AsyncMachine`, `on_anomaly` takes an async
-  callback like the other events, and the subscribers that
-  suppress their errors run concurrently with `asyncio.gather`.
+  callback like the other events, and all subscribers of an event
+  run concurrently with `asyncio.gather`.
 
 - Breaking: `DashboardReporter` and `AsyncDashboardReporter` take
   the machine as their first argument instead of a snapshot. They
