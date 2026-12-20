@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from expect_observe._core import Entry
 from expect_observe._loop import (
     RunSettings,
     matched_states_async,
@@ -284,7 +285,8 @@ class AsyncMachine(MachineBase):
 
         Raises:
             MachineAlreadyRan: If this machine already ran, including
-                while paused at a handoff.
+                while paused at a handoff, unless :meth:`next` stopped
+                it between steps.
             Anomaly: As in :meth:`Machine.run`.
             CallbackFailed: As in :meth:`Machine.run`.
             DashboardNotInstalled: As in :meth:`Machine.run`. The
@@ -296,8 +298,8 @@ class AsyncMachine(MachineBase):
                 http or https.
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL.
         """
-        return await self._execute(
-            False,
+        result = await self._execute(
+            "run",
             world,
             ctx,
             dashboard,
@@ -308,6 +310,8 @@ class AsyncMachine(MachineBase):
                 sleep=sleep,
             ),
         )
+        assert result is not None  # only next() stops between steps
+        return result
 
     async def resume(
         self,
@@ -361,8 +365,8 @@ class AsyncMachine(MachineBase):
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL. The
                 pause survives a rejected argument.
         """
-        return await self._execute(
-            True,
+        result = await self._execute(
+            "resume",
             world,
             ctx,
             dashboard,
@@ -373,15 +377,78 @@ class AsyncMachine(MachineBase):
                 sleep=sleep,
             ),
         )
+        assert result is not None  # only next() stops between steps
+        return result
+
+    async def next(
+        self,
+        world: Any,
+        ctx: Any,
+        poll: float = 3.0,
+        max_cycles: int | None = 1000,
+        should_stop: Callable[[], bool] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        dashboard: bool | str = False,
+        every_observation: bool = False,
+    ) -> RunResult | None:
+        """Run the execution one step: up to the next action, not into it.
+
+        The async twin of :meth:`Machine.next`: each call finishes
+        what the previous one left, then observes until a state is
+        confirmed and stops right before its ``act()``, or after
+        every observation with ``every_observation``.
+
+        Args:
+            world: The observed object, as in :meth:`run`.
+            ctx: Context shared with detectors and actions.
+            poll: Seconds to pause between cycles inside this call.
+            max_cycles: Hard cap on cycles in this stretch, counted
+                across steps. ``None`` turns the cap off.
+            should_stop: Optional callable checked after each
+                confirmed observation.
+            sleep: Awaitable pause callback, as in :meth:`run`.
+            dashboard: As in :meth:`run`, with a reporter for this
+                call only.
+            every_observation: Stop after every observation, not only
+                before an action.
+
+        Returns:
+            ``None`` when the call stopped between steps, or
+            :class:`Finished` or :class:`Paused` when the execution
+            ended or paused.
+
+        Raises:
+            MachineAlreadyRan: If the execution is over.
+            Anomaly: As in :meth:`Machine.run`.
+            CallbackFailed: As in :meth:`Machine.run`.
+            DashboardNotInstalled: As in :meth:`Machine.run`.
+            DashboardUnreachable: As in :meth:`Machine.run`.
+            ValueError: As in :meth:`Machine.run`.
+            TypeError: As in :meth:`Machine.run`.
+        """
+        return await self._execute(
+            "next",
+            world,
+            ctx,
+            dashboard,
+            RunSettings(
+                poll=poll,
+                max_cycles=max_cycles,
+                should_stop=should_stop,
+                sleep=sleep,
+                step=True,
+                every_observation=every_observation,
+            ),
+        )
 
     async def _execute(
         self,
-        resuming: bool,
+        entry: Entry,
         world: Any,
         ctx: Any,
         dashboard: bool | str,
         settings: RunSettings,
-    ) -> RunResult:
+    ) -> RunResult | None:
         """Async twin of :meth:`Machine._execute`."""
         if not isinstance(dashboard, bool | str):
             raise TypeError("dashboard must be True, False, or an http(s) URL")
@@ -394,7 +461,7 @@ class AsyncMachine(MachineBase):
         else:
             watching = nullcontext()
 
-        run = self._core.begin(resuming, settings.poll, settings.max_cycles)
+        run = self._core.begin(entry, settings.poll, settings.max_cycles)
 
         async with watching:
             return await run_cycles_async(

@@ -218,7 +218,7 @@ as `expect_observe_dashboard`.
 Read in order. Each page teaches one thing, example first:
 
 1. [Your first machine](docs/first-machine.md): states, `detect`,
-   `act`, `Expect`, `Stay`, `Done`.
+   `act`, `Expect`, `Stay`, `Done`, stepping with `next()`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
    watching each observation

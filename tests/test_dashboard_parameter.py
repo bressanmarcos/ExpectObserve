@@ -262,6 +262,21 @@ def test_resume_reuses_run_id() -> None:
         assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
+def test_steps_report_as_one_execution() -> None:
+    with DashboardServer(port=0) as server:
+        machine = Machine("handoff", states=[Start(), Awaiting(), End()])
+        world = {"screen": "start"}
+        ctx = {"code": "000000"}
+        while machine.next(world, ctx, poll=0, dashboard=server.url) is None:
+            pass
+        runs = get_json(f"{server.url}/api/runs")["runs"]
+        assert [run["run_id"] for run in runs] == [machine.run_id]
+        detail = get_json(f"{server.url}/api/runs/{machine.run_id}")
+        observed = [item["record"]["observed"] for item in detail["records"]]
+        assert observed[0] == "start"
+        assert "end" in observed
+
+
 def test_strict_user_callback_stops_the_run_and_the_dashboard_still_reports() -> None:
     seen: list[tuple[str, object]] = []
 

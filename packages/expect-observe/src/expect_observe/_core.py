@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from expect_observe import _diagrams
 from expect_observe._store import Store
@@ -40,6 +41,8 @@ from expect_observe.types import (
     TransitionSnapshot,
     UnknownState,
 )
+
+Entry = Literal["run", "resume", "next"]
 
 
 @dataclass
@@ -101,10 +104,11 @@ class RunState:
     entered: bool = False
     unknown_cycles: int = 0
     unknown_episode: UnknownState | None = None
+    pending: "Turn | None" = None
 
 
 @dataclass
-class _ObservationDecision:
+class ObservationDecision:
     """What one observation decided, anomaly still unraised.
 
     The loops report the observation before anything else the
@@ -121,6 +125,14 @@ class _ObservationDecision:
     current: StateName | None = None
     unknown: UnknownState | None = None
     anomaly: Anomaly | None = None
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One cycle past its observation, the rest of it still to run."""
+
+    record: CycleRecord | None
+    decision: ObservationDecision
 
 
 class Core:
@@ -174,6 +186,7 @@ class Core:
         self._unknown_episodes: list[UnknownState] = []
         self._expected_edges: set[tuple[StateName, StateName]] = set()
         self._ran = False
+        self._stepping: RunState | None = None
         self._paused_handoff: StateName | None = None
         self._resume_blocked_reason = "it has not run yet"
 
@@ -226,37 +239,58 @@ class Core:
             self.name,
         )
 
-    def begin(self, resuming: bool, poll: float, max_cycles: int | None) -> RunState:
-        """Spend the execution, or continue its handoff pause, with fresh bookkeeping.
+    def begin(self, entry: Entry, poll: float, max_cycles: int | None) -> RunState:
+        """Spend the execution, or continue it, and return its bookkeeping.
 
-        ``run()`` passes ``resuming=False`` and ``resume()`` passes
-        ``True``. Either way the arguments are validated before any
-        state changes, so a rejected argument leaves the execution unspent
-        and a pause intact.
+        ``entry`` names the caller. ``run()`` and ``next()`` start an
+        unspent execution. An execution stopped between steps
+        continues through ``next()`` or ``run()`` on the bookkeeping
+        it stopped with, and a handoff pause through ``resume()`` or
+        ``next()`` on fresh bookkeeping. The arguments are validated
+        before any state changes, so a rejected argument leaves the
+        execution unspent, a pause intact, and a step where it stopped.
         """
-        if resuming:
-            if self._paused_handoff is None:
+        if self._stepping is not None:
+            if entry == "resume":
                 raise ResumeNotAllowed(
-                    f"machine {self.name!r} cannot resume: "
-                    f"{self._resume_blocked_reason}. Only an execution paused at "
-                    "a handoff state resumes; build a fresh machine "
-                    "through the builder for another execution"
+                    f"machine {self.name!r} cannot resume: the execution is "
+                    "stopped between steps, not paused at a handoff. "
+                    "Continue it with next() or run()"
                 )
-        elif self._ran:
-            hint = (
-                "it is paused at a handoff: continue it with resume()"
-                if self._paused_handoff is not None
-                else "build a fresh machine for another execution, for example "
-                "by calling your builder function again"
+        elif self._paused_handoff is not None:
+            if entry == "run":
+                raise MachineAlreadyRan(
+                    f"machine {self.name!r} has already run: it is paused at "
+                    "a handoff: continue it with resume() or next()"
+                )
+        elif entry == "resume":
+            raise ResumeNotAllowed(
+                f"machine {self.name!r} cannot resume: "
+                f"{self._resume_blocked_reason}. Only an execution paused at "
+                "a handoff state resumes; build a fresh machine "
+                "through the builder for another execution"
             )
-            raise MachineAlreadyRan(f"machine {self.name!r} has already run: {hint}")
+        elif self._ran:
+            raise MachineAlreadyRan(
+                f"machine {self.name!r} has already run: build a fresh "
+                "machine for another execution, for example by calling "
+                "your builder function again"
+            )
         validate_run_args(poll, max_cycles)
         self.validate()
-        if resuming:
+        if self._stepping is not None:
+            run, self._stepping = self._stepping, None
+            return run
+        if self._paused_handoff is not None:
             paused, self._paused_handoff = self._paused_handoff, None
             return RunState(last=paused)
         self._ran = True
         return RunState()
+
+    def hold(self, run: RunState, turn: Turn) -> None:
+        """Stop the execution between steps, ``turn`` waiting to finish."""
+        run.pending = turn
+        self._stepping = run
 
     def matched_from_evidence(
         self, collected: Mapping[StateName, Detection | None]
@@ -394,7 +428,7 @@ class Core:
 
     def observation(
         self, run: RunState, matched: list[StateName]
-    ) -> _ObservationDecision:
+    ) -> ObservationDecision:
         """Decide one cycle's observation, with unknown grace.
 
         A valid candidate closes any unknown episode and is decided
@@ -414,7 +448,7 @@ class Core:
                 self._surviving_candidates(matched, run.last, run.expected)
             )
             if len(surviving) > 1:
-                return _ObservationDecision(
+                return ObservationDecision(
                     candidates=surviving,
                     anomaly=Anomaly(
                         "ambiguous",
@@ -426,10 +460,10 @@ class Core:
             try:
                 self._validate_observed(run, current)
             except Anomaly as anomaly:
-                return _ObservationDecision(
+                return ObservationDecision(
                     candidates=surviving, current=current, anomaly=anomaly
                 )
-            return _ObservationDecision(candidates=surviving, current=current)
+            return ObservationDecision(candidates=surviving, current=current)
         run.unknown_cycles += 1
         unknown = UnknownState(
             previous=run.last,
@@ -442,14 +476,14 @@ class Core:
         run.unknown_episode = unknown
         if run.unknown_cycles > self.unknown_grace_cycles:
             self._close_unknown_episode(run)
-            return _ObservationDecision(
+            return ObservationDecision(
                 candidates=(),
                 unknown=unknown,
                 anomaly=Anomaly(
                     "unknown", unknown.message, near_misses=self.near_misses()
                 ),
             )
-        return _ObservationDecision(candidates=(), unknown=unknown)
+        return ObservationDecision(candidates=(), unknown=unknown)
 
     def _close_unknown_episode(self, run: RunState) -> None:
         """Summarize and persist a finished unknown episode."""

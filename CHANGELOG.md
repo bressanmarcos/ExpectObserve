@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `machine.next(world, ctx)`, on `Machine` and `AsyncMachine`,
+  runs the execution step by step for debugging: each call
+  finishes what the previous one left, then observes until a
+  state is confirmed and stops right before its `act()`. It
+  returns `None` between steps, and `Finished` or `Paused` as
+  `run()` does. `every_observation=True` also stops at unknown
+  observations and before an anomaly raises. `run()` continues a
+  stepped execution, and a handoff pause continues through
+  `resume()` or `next()`.
+
 ## [0.7.0]
 
 - Breaking: machines are observable. `run()` and `resume()` no

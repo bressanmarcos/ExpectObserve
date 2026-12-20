@@ -175,4 +175,53 @@ A builder function assembles a fresh machine per execution. What earlier
 executions learned survives in the store, not in the machine. See
 [the store](unknown-and-guards.md#the-store).
 
+## Step by step
+
+To debug, `next()` runs the same execution one step at a time.
+Each call finishes what the previous one left, usually the action
+of the state it stopped in, then observes until a state is
+confirmed and stops right before its `act()`. It returns `None`
+while stopped between steps, and `Finished` or `Paused` when the
+execution ends or pauses, as `run()` does.
+
+```python
+from expect_observe import Expect, Machine, State
+
+
+class Form(State):
+    name = "form"
+    transitions = {"sent": "submit"}
+
+    def detect(self, world):
+        return world["stage"] == "form"
+
+    def act(self, world, ctx):
+        print("submitting")
+        world["stage"] = "sent"
+        return Expect("sent")
+
+
+class Sent(State):
+    name = "sent"
+    final = True
+
+    def detect(self, world):
+        return world["stage"] == "sent"
+
+
+machine = Machine("steps", states=[Form(), Sent()])
+world = {"stage": "form"}
+print(machine.next(world, {}, poll=0))  # None: observed form, not submitted
+print(machine.next(world, {}, poll=0))  # submitting, then Finished(state='sent')
+```
+
+Between calls the world and the context are yours to inspect or
+change; the reobservation before the action catches a world that
+left the state the call stopped in. A call keeps observing through
+unknown cycles until a state is confirmed. Pass
+`every_observation=True` to stop after every observation instead,
+unknown ones included, and before an anomaly the observation earned
+raises. `run()` continues a stepped execution at full speed, and a
+handoff pause continues through `resume()` or `next()`.
+
 Next: [Evidence and context](evidence-and-context.md).

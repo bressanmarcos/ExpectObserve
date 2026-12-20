@@ -8,7 +8,7 @@ from types import ModuleType
 from typing import Any, Self
 
 import expect_observe._loop as loop
-from expect_observe._core import Core
+from expect_observe._core import Core, Entry
 from expect_observe._events import Events
 from expect_observe.errors import Anomaly, DashboardNotInstalled
 from expect_observe.state import State, StateDefinition
@@ -538,7 +538,9 @@ class Machine(MachineBase):
         call raises :class:`MachineAlreadyRan`, including while the
         execution is paused at a handoff. Build a fresh machine for another
         execution, typically by calling the builder again. The pause inside
-        the execution continues through :meth:`resume`.
+        the execution continues through :meth:`resume`. The one
+        exception is an execution stopped between steps by
+        :meth:`next`: this method continues it at full speed.
 
         Each cycle observes the current state, records the transition
         from the previously observed state, reobserves the current
@@ -637,7 +639,8 @@ class Machine(MachineBase):
 
         Raises:
             MachineAlreadyRan: If this machine already ran, including
-                while paused at a handoff.
+                while paused at a handoff, unless :meth:`next` stopped
+                it between steps.
             Anomaly: On unknown observation past the grace cycles,
                 ambiguous observation, state timeout,
                 act budget exhaustion, an undeclared transition in
@@ -654,8 +657,8 @@ class Machine(MachineBase):
                 http or https.
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL.
         """
-        return self._execute(
-            False,
+        result = self._execute(
+            "run",
             world,
             ctx,
             dashboard,
@@ -666,6 +669,8 @@ class Machine(MachineBase):
                 sleep=sleep,
             ),
         )
+        assert result is not None  # only next() stops between steps
+        return result
 
     def resume(
         self,
@@ -725,7 +730,8 @@ class Machine(MachineBase):
         Raises:
             ResumeNotAllowed: If the execution is not paused at a handoff:
                 it never ran, ended at a final state or ``Done``
-                outside a handoff, raised an anomaly, or was stopped.
+                outside a handoff, raised an anomaly, was stopped, or
+                is stopped between steps by :meth:`next`.
             Anomaly: As in :meth:`run`.
             CallbackFailed: As in :meth:`run`.
             DashboardNotInstalled: As in :meth:`run`. The pause
@@ -739,8 +745,8 @@ class Machine(MachineBase):
             TypeError: If ``dashboard`` is not ``True``, ``False``, or a URL. The
                 pause survives a rejected argument.
         """
-        return self._execute(
-            True,
+        result = self._execute(
+            "resume",
             world,
             ctx,
             dashboard,
@@ -751,16 +757,106 @@ class Machine(MachineBase):
                 sleep=sleep,
             ),
         )
+        assert result is not None  # only next() stops between steps
+        return result
+
+    def next(
+        self,
+        world: Any,
+        ctx: Any,
+        poll: float = 3.0,
+        max_cycles: int | None = 1000,
+        should_stop: Callable[[], bool] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        dashboard: bool | str = False,
+        every_observation: bool = False,
+    ) -> RunResult | None:
+        """Run the execution one step: up to the next action, not into it.
+
+        For debugging: each call finishes what the previous one left,
+        usually the action of the state it stopped in, then observes
+        until a state is confirmed and stops right before its
+        ``act()``. The moment the next action runs is yours. The
+        first call starts the execution and only observes.
+
+        A call keeps observing through unknown cycles, resting
+        ``poll`` seconds between them as :meth:`run` does, until a
+        state is confirmed. With ``every_observation`` it stops after
+        every observation instead, unknown and anomalous ones
+        included: an anomaly the observation earned then raises at
+        the start of the following call.
+
+        It is the same execution as :meth:`run`: a confirmed final
+        state, a stop, or ``Done`` end it, a handoff pauses it, and
+        an anomaly ends it, all as in :meth:`run`. Steps mix with the
+        other calls: :meth:`run` continues a stepped execution at
+        full speed, and a handoff pause continues through
+        :meth:`resume` or through ``next()`` itself. Subscribers are
+        notified as in :meth:`run`; the cycle record of a step is
+        emitted when its action finished, in the following call.
+
+        Args:
+            world: The observed object, as in :meth:`run`. It may be
+                changed between calls: the reobservation before the
+                action, unless turned off, catches a world that left
+                the state the call stopped in.
+            ctx: Context shared with detectors and actions, as in
+                :meth:`run`.
+            poll: Seconds to pause between cycles inside this call,
+                handed to ``sleep``: after the action, and between
+                unknown observations.
+            max_cycles: Hard cap on cycles in this stretch of the
+                execution, counted across steps. ``None`` turns the
+                cap off.
+            should_stop: Optional callable checked after each
+                confirmed observation, as in :meth:`run`.
+            sleep: Pause callback called with ``poll`` seconds, as in
+                :meth:`run`.
+            dashboard: As in :meth:`run`, with a reporter for this
+                call only.
+            every_observation: Stop after every observation, not only
+                before an action.
+
+        Returns:
+            ``None`` when the call stopped between steps, or
+            :class:`Finished` or :class:`Paused`, as in :meth:`run`,
+            when the execution ended or paused.
+
+        Raises:
+            MachineAlreadyRan: If the execution is over, ended by
+                :meth:`run` or by an earlier step.
+            Anomaly: As in :meth:`run`.
+            CallbackFailed: As in :meth:`run`.
+            DashboardNotInstalled: As in :meth:`run`.
+            DashboardUnreachable: As in :meth:`run`.
+            ValueError: As in :meth:`run`. A step survives a rejected
+                argument.
+            TypeError: As in :meth:`run`.
+        """
+        return self._execute(
+            "next",
+            world,
+            ctx,
+            dashboard,
+            loop.RunSettings(
+                poll=poll,
+                max_cycles=max_cycles,
+                should_stop=should_stop,
+                sleep=sleep,
+                step=True,
+                every_observation=every_observation,
+            ),
+        )
 
     def _execute(
         self,
-        resuming: bool,
+        entry: Entry,
         world: Any,
         ctx: Any,
         dashboard: bool | str,
         settings: loop.RunSettings,
-    ) -> RunResult:
-        """Start or resume the execution, then run it, watched if asked.
+    ) -> RunResult | None:
+        """Start or continue the execution, then run it, watched if asked.
 
         The dashboard argument is resolved before the execution starts, so
         a rejected argument, a missing extra, or a missing dashboard leaves
@@ -777,7 +873,7 @@ class Machine(MachineBase):
         else:
             watching = nullcontext()
 
-        run = self._core.begin(resuming, settings.poll, settings.max_cycles)
+        run = self._core.begin(entry, settings.poll, settings.max_cycles)
 
         with watching:
             return loop.run_cycles(self._core, self._events, world, ctx, run, settings)
