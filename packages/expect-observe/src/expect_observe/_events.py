@@ -83,7 +83,7 @@ class Subscribers:
         """Async twin of :meth:`emit`: every subscriber runs concurrently."""
         subscriptions = tuple(self._subscriptions)
         outcomes = await asyncio.gather(
-            *(_awaited(s.callback, event) for s in subscriptions),
+            *(s.callback(event) for s in subscriptions),
             return_exceptions=True,
         )
         return self._settle(subscriptions, outcomes)
@@ -109,11 +109,6 @@ class Subscribers:
             message = f"on_{self._event} callback failed"
             raise CallbackFailed(message) from ExceptionGroup(message, errors)
         return results
-
-
-async def _awaited(callback: Callable[[Any], Any], event: Any) -> Any:
-    """Await one subscriber, so a synchronous raise lands in ``gather``."""
-    return await callback(event)
 
 
 @dataclass
