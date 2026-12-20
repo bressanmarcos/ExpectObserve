@@ -29,7 +29,7 @@ wheels = [
 
 [[package]]
 name = "expect-observe"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "packages/expect-observe" }
 
 [package.optional-dependencies]
@@ -43,7 +43,7 @@ provides-extras = ["dashboard"]
 
 [[package]]
 name = "expect-observe-dashboard"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "packages/expect-observe-dashboard" }
 dependencies = [
     { name = "expect-observe" },

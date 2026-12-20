@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0]
+
 - Breaking: machines are observable. `run()` and `resume()` no
   longer take `on_observe`, `on_cycle`, `on_unknown`,
   `on_anomaly`, or `on_handoff`. Subscribe on the machine instead,
