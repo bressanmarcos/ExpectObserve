@@ -15,7 +15,7 @@ from expect_observe import Evidence, Expect, Machine, State, Stay
 def main() -> None:
     """Run one clean cycle on a fake robot and print the outcome."""
     robot = FakeRobot()
-    print(build_machine().run(robot, ctx={}, poll=0).state)
+    print(build_machine().run(robot, ctx={}).state)
     print(robot.commands)
 
 
@@ -25,6 +25,7 @@ def build_machine() -> Machine:
         "vacuum_supervisor",
         states=[Docked(), Cleaning(), Returning(), Charging(), Stuck()],
         mode="strict",
+        poll=0,
     )
 
 

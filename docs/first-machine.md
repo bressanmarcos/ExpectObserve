@@ -27,8 +27,8 @@ class Open(State):
         return door["open"]
 
 
-machine = Machine("door", states=[Closed(), Open()])
-print(machine.run({"open": False}, ctx={}, poll=0).state)
+machine = Machine("door", states=[Closed(), Open()], poll=0)
+print(machine.run({"open": False}, ctx={}).state)
 ```
 
 It prints `open`. The pieces:
@@ -73,9 +73,9 @@ class Ready(State):
         return world["screen"] == "ready" and world.get("confirmed")
 
 
-machine = Machine("wait", states=[Waiting(), Ready()])
+machine = Machine("wait", states=[Waiting(), Ready()], poll=0)
 world = {"screen": "waiting"}
-print(machine.run(world, ctx={}, poll=0).state)
+print(machine.run(world, ctx={}).state)
 ```
 
 | Return | Intention |
@@ -120,9 +120,9 @@ class Error(State):
         return world["screen"] == "error"
 
 
-machine = Machine("login", states=[Login(), Inbox(), Error()], mode="strict")
+machine = Machine("login", states=[Login(), Inbox(), Error()], mode="strict", poll=0)
 world = {"screen": "login", "bad_password": True}
-print(machine.run(world, ctx={}, poll=0).state)
+print(machine.run(world, ctx={}).state)
 ```
 
 It prints `error`. Strict mode is a contract about destinations:
@@ -159,16 +159,16 @@ class Done_(State):
 
 
 def build_machine():
-    return Machine("job", states=[Done_()])
+    return Machine("job", states=[Done_()], poll=0)
 
 
 machine = build_machine()
-print(machine.run(None, ctx={}, poll=0).state)
+print(machine.run(None, ctx={}).state)
 try:
-    machine.run(None, ctx={}, poll=0)
+    machine.run(None, ctx={})
 except MachineAlreadyRan:
     print("build a fresh one")
-print(build_machine().run(None, ctx={}, poll=0).state)
+print(build_machine().run(None, ctx={}).state)
 ```
 
 A builder function assembles a fresh machine per execution. What earlier
@@ -209,17 +209,17 @@ class Sent(State):
         return world["stage"] == "sent"
 
 
-machine = Machine("steps", states=[Form(), Sent()])
+machine = Machine("steps", states=[Form(), Sent()], poll=0)
 world = {"stage": "form"}
-print(machine.one_step(world, {}, poll=0))  # None: observed form, not submitted
-print(machine.one_step(world, {}, poll=0))  # submitting, then Finished(state='sent')
+print(machine.one_step(world, {}))  # None: observed form, not submitted
+print(machine.one_step(world, {}))  # submitting, then Finished(state='sent')
 ```
 
 Between calls the world and the context are yours to inspect or
 change; the reobservation before the action catches a world that
 left the state the call stopped in. A call keeps observing through
 unknown cycles until a state is confirmed. Pass
-`every_observation=True` to stop after every observation instead,
+`only_valid_states=False` to stop after every observation instead,
 unknown ones included, and before an anomaly the observation earned
 raises. `run()` continues a stepped execution at full speed, and a
 handoff pause continues through either call.

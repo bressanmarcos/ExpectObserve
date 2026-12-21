@@ -32,9 +32,9 @@ class PageB(State):
 
 
 episodes = []
-machine = Machine("nav", states=[PageA(), PageB()])
+machine = Machine("nav", states=[PageA(), PageB()], poll=0)
 machine.on_unknown(episodes.append)
-result = machine.run({"screen": "a"}, ctx={}, poll=0)
+result = machine.run({"screen": "a"}, ctx={})
 print(result.state, len(episodes), len(result.unknown_episodes))
 ```
 
@@ -68,7 +68,7 @@ Divergence is named, never guessed:
 | `undeclared` | Strict mode: an `Expect` naming an undeclared or unknown target, or observation after `Expect` or `Stay` landing outside both the expected set and the declared transitions. A `"*"` transition permits any valid destination, so only an invented name fails under it. After `None` any destination is accepted. |
 | `timeout` | A state stayed past its `timeout`. |
 | `act_budget` | Too many `act()` calls in one continuous stay. |
-| `max_cycles` | The run exceeded its cycle budget. |
+| `max_cycles` | The execution exceeded its cycle budget. |
 
 `Anomaly` carries `kind` and `detail`, evidence included.
 
@@ -104,9 +104,9 @@ class Inbox(State):
         return {"list_visible": world["inbox"]}
 
 
-machine = Machine("mail", states=[LoginForm(), Inbox()], unknown_grace_cycles=0)
+machine = Machine("mail", states=[LoginForm(), Inbox()], unknown_grace_cycles=0, poll=0)
 try:
-    machine.run({"email": True, "submit": False, "inbox": False}, ctx={}, poll=0)
+    machine.run({"email": True, "submit": False, "inbox": False}, ctx={})
 except Anomaly as anomaly:
     print(anomaly.kind, anomaly.near_misses)
 ```
@@ -134,7 +134,8 @@ Every guard is explicit, and each turns off by name:
 
 - `timeout` per state, default 120 seconds, `None` off.
 - `max_acts_per_state`, default 20, `None` off.
-- `max_cycles` on `run()`, default 1000, `None` off.
+- `max_cycles` on the machine, default 1000, `None` off. It counts
+  every cycle of the execution, across handoff pauses and steps.
 - `unknown_grace_cycles`, default 3, zero off.
 - `near_miss_max_missing`, default 1, zero off. Not a guard: it
   only sizes the near-miss summary on observation anomalies.
@@ -177,8 +178,8 @@ class Success(State):
         return page["screen"] == "success"
 
 
-machine = Machine("signup", states=[Form(), ValidationError(), Success()])
-print(machine.run({"screen": "form"}, ctx={}, poll=0).state)
+machine = Machine("signup", states=[Form(), ValidationError(), Success()], poll=0)
+print(machine.run({"screen": "form"}, ctx={}).state)
 print(machine.edges())
 ```
 

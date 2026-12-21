@@ -28,13 +28,15 @@ async def main() -> None:
         return True
 
     machine.on_handoff(collect_code)
-    result = await machine.run(page, ctx, poll=0)
+    result = await machine.run(page, ctx)
     print(result.state)
 
 
 def build_machine() -> AsyncMachine:
     """Build the async login machine: form, code prompt, inbox."""
-    return AsyncMachine("async-login", states=[LoginForm(), AwaitingCode(), Inbox()])
+    return AsyncMachine(
+        "async-login", states=[LoginForm(), AwaitingCode(), Inbox()], poll=0
+    )
 
 
 class LoginForm(AsyncState):

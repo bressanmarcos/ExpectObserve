@@ -27,11 +27,11 @@ server. Its graph uses
 `assets/cytoscape.min.js` with its MIT license beside it, so the
 page works offline and loads nothing from a CDN.
 
-## Watch from run()
+## Watch a machine
 
-Start the dashboard, then pass `dashboard` to `run()` or
-`one_step()`. A run never starts a dashboard. It reports to one that
-is already running:
+Start the dashboard, then build the machine with `dashboard`. Every
+`run()` and `one_step()` of that machine reports to it. A run never
+starts a dashboard. It reports to one that is already running:
 
 ```bash
 python -m expect_observe_dashboard
@@ -39,9 +39,10 @@ python -m expect_observe_dashboard
 
 That command listens on `http://127.0.0.1:8765`, where
 `dashboard=True` reports. A URL reports to a dashboard listening
-there. `dashboard` is `True`, `False`, or a URL. The run asks the target's `/healthz` first: when no dashboard answers,
-or something else answers, it raises `DashboardUnreachable` and
-does not start, and a handoff pause stays intact for the next call.
+there. `dashboard` is `True`, `False`, or a URL. Each call asks the target's `/healthz` first: when no dashboard
+answers, or something else answers, it raises `DashboardUnreachable`
+and does not start, and a handoff pause stays intact for the next
+call.
 A dashboard that stops mid-run only loses the later records.
 Localhost is the
 default on purpose: state and check names come from the watched
@@ -50,8 +51,8 @@ Several runs, in one process or many, can pass that same URL.
 The server separates them by `run_id`.
 
 Leave `dashboard` out, or pass `False`, and watching stays off.
-The core does not import the dashboard package, and a run with
-the argument missing pays nothing for it. If the extra is not
+The core does not import the dashboard package, and a machine
+without the setting pays nothing for it. If the extra is not
 installed, `DashboardNotInstalled` names the install command and
 the run does not start.
 
@@ -94,8 +95,8 @@ class Sent(State):
 
 
 with DashboardServer(port=0) as server:
-    machine = Machine("demo", states=[Form(), Sent()])
-    result = machine.run({"stage": "form"}, ctx={}, poll=0, dashboard=server.url)
+    machine = Machine("demo", states=[Form(), Sent()], poll=0, dashboard=server.url)
+    result = machine.run({"stage": "form"}, ctx={})
 print(result.state)
 ```
 
@@ -111,7 +112,7 @@ separate thread posts batches, so a slow or missing dashboard
 never takes time from the machine and never raises into its run.
 A full queue drops the oldest record and counts the drop in
 `reporter.dropped` and in the execution's `dropped` field on
-`/api/runs`. The page does not show it. `dashboard=` on `run()`
+`/api/runs`. The page does not show it. `dashboard=` on the machine
 builds this reporter for you. Use it yourself when you want to own the queue.
 
 The reporter keeps nothing of the machine but data. It takes the
@@ -151,9 +152,9 @@ class Sent(State):
 
 
 server = DashboardServer(port=0).start()
-machine = Machine("demo", states=[Form(), Sent()])
+machine = Machine("demo", states=[Form(), Sent()], poll=0)
 reporter = DashboardReporter(machine, url=server.url)
-result = machine.run({"stage": "form"}, ctx={}, poll=0)
+result = machine.run({"stage": "form"}, ctx={})
 reporter.close()
 with urllib.request.urlopen(f"{server.url}/api/runs") as response:
     runs = json.loads(response.read())["runs"]

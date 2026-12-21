@@ -19,14 +19,14 @@ def main() -> None:
     """Run two fresh machines and print what each run confirmed."""
     heater = HeaterClient(target_celsius=80)
     world = {"screen": "cold"}
-    print(build_machine(heater).run(world, ctx={}, poll=0).state)
+    print(build_machine(heater).run(world, ctx={}).state)
     world["screen"] = "cold"
-    print(build_machine(heater).run(world, ctx={}, poll=0).state)
+    print(build_machine(heater).run(world, ctx={}).state)
 
 
 def build_machine(heater: HeaterClient) -> Machine:
     """Build a machine whose states hold an injected heater client."""
-    return Machine("kettle", states=[Heating(heater), Hot()])
+    return Machine("kettle", states=[Heating(heater), Hot()], poll=0)
 
 
 class Heating(State):

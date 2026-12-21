@@ -22,7 +22,6 @@ from expect_observe._core import (
     Turn,
 )
 from expect_observe._events import Events, Subscribers
-from expect_observe.errors import Anomaly
 from expect_observe.runtime import Runtime, runtime_scope
 from expect_observe.state import AsyncState, State, detect_arity
 from expect_observe.types import (
@@ -40,21 +39,20 @@ _logger = logging.getLogger("expect_observe")
 
 @dataclass(frozen=True, kw_only=True)
 class RunSettings:
-    """What one call asked for, besides world and context.
+    """How the machine paces and stops a call, and where a step stops.
 
     The sync machine fills it with a plain ``sleep`` for
     :func:`run_cycles`, and the async one with an awaitable one for
     :func:`run_cycles_async`. ``step`` is set by ``one_step()``, which
-    stops once a state is confirmed for its action, and with
-    ``every_observation`` at every observation.
+    stops once a state is confirmed for its action, and without
+    ``only_valid_states`` at every observation.
     """
 
     poll: float
-    max_cycles: int | None
     sleep: Callable[[float], Any]
     should_stop: Callable[[], bool] | None
     step: bool = False
-    every_observation: bool = False
+    only_valid_states: bool = True
 
 
 def run_cycles(
@@ -83,8 +81,7 @@ def run_cycles(
             record = None if turn is None else turn.record
             try:
                 if turn is None:
-                    _check_cycles(run, settings)
-                    run.cycles += 1
+                    core.start_cycle(run)
                     record = _new_record(run, events)
                     turn = _observe(core, events, world, ctx, run, settings, record)
                     if isinstance(turn, Finished):
@@ -210,8 +207,7 @@ async def run_cycles_async(
             record = None if turn is None else turn.record
             try:
                 if turn is None:
-                    _check_cycles(run, settings)
-                    run.cycles += 1
+                    core.start_cycle(run)
                     record = _new_record(run, events)
                     turn = await _observe_async(
                         core, events, world, ctx, run, settings, record
@@ -323,12 +319,6 @@ async def _rest_of_turn_async(
     return None
 
 
-def _check_cycles(run: RunState, settings: RunSettings) -> None:
-    """Raise ``max_cycles`` before a turn past the cap starts."""
-    if settings.max_cycles is not None and run.cycles >= settings.max_cycles:
-        raise Anomaly("max_cycles", str(settings.max_cycles))
-
-
 def _confirm(
     core: Core, run: RunState, settings: RunSettings, decision: ObservationDecision
 ) -> Finished | None:
@@ -344,13 +334,13 @@ def _confirm(
 def _stops(settings: RunSettings, turn: Turn) -> bool:
     """Whether a stepping call stops after this observation.
 
-    It stops before the action of a confirmed state, and with
-    ``every_observation`` also before an unknown turn rests or an
+    It stops before the action of a confirmed state, and without
+    ``only_valid_states`` also before an unknown turn rests or an
     anomaly raises.
     """
     decision = turn.decision
     confirmed = decision.anomaly is None and decision.unknown is None
-    return settings.step and (confirmed or settings.every_observation)
+    return settings.step and (confirmed or not settings.only_valid_states)
 
 
 def matched_states(

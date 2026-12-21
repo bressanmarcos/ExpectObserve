@@ -16,21 +16,26 @@ from expect_observe import Evidence, Expect, Machine, State, Stay
 
 def main() -> None:
     """Send one placeholder message and print the confirmed outcome."""
-    machine = build_machine()
     page = FakePage()
+    machine = build_machine(page)
     ctx: dict[str, Any] = {"text": "placeholder message", "sent": False}
 
-    print(machine.run(page, ctx, poll=0, sleep=lambda _: page.advance()).state)
+    print(machine.run(page, ctx).state)
     print(page.messages)
     print("send calls:", page.send_calls)
     assert page.send_calls == 1
 
 
-def build_machine() -> Machine:
-    """Build the send machine: compose, awaiting confirmation, confirmed."""
+def build_machine(page: FakePage) -> Machine:
+    """Build the send machine: compose, awaiting confirmation, confirmed.
+
+    Each poll advances the fake page, standing in for real time passing.
+    """
     return Machine(
         "send_message",
         states=[Compose(), AwaitingConfirmation(), SentAndConfirmed()],
+        poll=0,
+        sleep=lambda _: page.advance(),
     )
 
 

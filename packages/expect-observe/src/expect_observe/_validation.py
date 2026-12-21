@@ -6,8 +6,8 @@ from expect_observe.state import WILDCARD, StateDefinition
 from expect_observe.types import StateName
 
 
-def validate_run_args(poll: float, max_cycles: int | None) -> None:
-    """Reject run arguments that cannot bound a stretch of cycles."""
+def validate_settings(max_cycles: int | None, poll: float = 0.0) -> None:
+    """Reject a cycle cap or a pause that cannot bound an execution."""
     if max_cycles is not None and max_cycles < 1:
         raise ValueError("max_cycles must be positive or None")
     if poll < 0:

@@ -1,4 +1,4 @@
-"""dashboard= on run() and one_step(), sync and async."""
+"""The dashboard= machine setting, sync and async."""
 
 import asyncio
 import builtins
@@ -99,8 +99,8 @@ class Blind(State):
         return False
 
 
-def make_machine() -> Machine:
-    return Machine("demo", states=[Form(), Sent()])
+def make_machine(dashboard: bool | str = False) -> Machine:
+    return Machine("demo", states=[Form(), Sent()], poll=0, dashboard=dashboard)
 
 
 def get_json(url: str) -> Any:
@@ -133,23 +133,16 @@ def test_dashboard_off_does_not_import_the_package(monkeypatch) -> None:
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", track)
-    make_machine().run({"stage": "form"}, {}, poll=0)
-    make_machine().run({"stage": "form"}, {}, poll=0, dashboard=False)
+    make_machine().run({"stage": "form"}, {})
     assert imported == []
 
 
 def test_reporting_posts_snapshot_and_keeps_the_server() -> None:
     with DashboardServer(port=0) as server:
-        first = make_machine()
-        second = make_machine()
-        assert isinstance(
-            first.run({"stage": "form"}, {}, poll=0, dashboard=server.url),
-            Finished,
-        )
-        assert isinstance(
-            second.run({"stage": "form"}, {}, poll=0, dashboard=server.url),
-            Finished,
-        )
+        first = make_machine(server.url)
+        second = make_machine(server.url)
+        assert isinstance(first.run({"stage": "form"}, {}), Finished)
+        assert isinstance(second.run({"stage": "form"}, {}), Finished)
         assert first.run_id and second.run_id and first.run_id != second.run_id
         detail = get_json(f"{server.url}/api/runs/{first.run_id}")
         assert detail["closed"] is True
@@ -173,7 +166,7 @@ def test_true_asks_the_default_url(monkeypatch) -> None:
     url = nowhere()
     monkeypatch.setattr("expect_observe_dashboard.watch.DEFAULT_DASHBOARD_URL", url)
     with pytest.raises(DashboardUnreachable, match=url):
-        make_machine().run({"stage": "form"}, {}, poll=0, dashboard=True)
+        make_machine(True).run({"stage": "form"}, {})
 
 
 def test_missing_dashboard_refuses_the_run_and_starts_none(monkeypatch, capsys) -> None:
@@ -185,11 +178,9 @@ def test_missing_dashboard_refuses_the_run_and_starts_none(monkeypatch, capsys) 
     )
     port = unused_port()
     world = {"stage": "form"}
-    machine = make_machine()
+    machine = make_machine(f"http://{DEFAULT_DASHBOARD_HOST}:{port}")
     with pytest.raises(DashboardUnreachable, match="did not start"):
-        machine.run(
-            world, {}, poll=0, dashboard=f"http://{DEFAULT_DASHBOARD_HOST}:{port}"
-        )
+        machine.run(world, {})
     assert world["stage"] == "form"
     assert machine.run_id is None
     assert capsys.readouterr().out == ""
@@ -198,7 +189,9 @@ def test_missing_dashboard_refuses_the_run_and_starts_none(monkeypatch, capsys) 
         socket.create_connection((DEFAULT_DASHBOARD_HOST, port), timeout=1),
     ):
         pass
-    assert isinstance(machine.run(world, {}, poll=0), Finished)
+    monkeypatch.undo()
+    with DashboardServer(port=port):
+        assert isinstance(machine.run(world, {}), Finished)
 
 
 class _NotADashboard(BaseHTTPRequestHandler):
@@ -219,36 +212,44 @@ def test_another_service_on_the_port_is_not_a_dashboard() -> None:
     try:
         url = f"http://{DEFAULT_DASHBOARD_HOST}:{other.server_address[1]}"
         with pytest.raises(DashboardUnreachable, match="not a dashboard"):
-            make_machine().run({"stage": "form"}, {}, poll=0, dashboard=url)
+            make_machine(url).run({"stage": "form"}, {})
     finally:
         other.shutdown()
         other.server_close()
 
 
 def test_missing_dashboard_on_resume_keeps_the_pause() -> None:
-    machine = Machine("handoff", states=[Start(), Awaiting(), End()])
+    port = unused_port()
+    machine = Machine(
+        "handoff",
+        states=[Start(), Awaiting(), End()],
+        poll=0,
+        dashboard=f"http://{DEFAULT_DASHBOARD_HOST}:{port}",
+    )
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "code")
+    with DashboardServer(port=port):
+        assert machine.run(world, ctx) == Paused("awaiting", "code")
     ctx["code"] = "000000"
     with pytest.raises(DashboardUnreachable):
-        machine.run(world, ctx, poll=0, dashboard=nowhere())
+        machine.run(world, ctx)
     assert world["screen"] == "awaiting"
-    assert machine.run(world, ctx, poll=0) == Finished("end")
+    with DashboardServer(port=port):
+        assert machine.run(world, ctx) == Finished("end")
 
 
 def test_resume_reuses_run_id() -> None:
     with DashboardServer(port=0) as server:
-        machine = Machine("handoff", states=[Start(), Awaiting(), End()])
+        machine = Machine(
+            "handoff", states=[Start(), Awaiting(), End()], poll=0, dashboard=server.url
+        )
         world = {"screen": "start"}
         ctx = {"code": None}
-        assert machine.run(world, ctx, poll=0, dashboard=server.url) == Paused(
-            "awaiting", "code"
-        )
+        assert machine.run(world, ctx) == Paused("awaiting", "code")
         run_id = machine.run_id
         assert run_id
         ctx["code"] = "000000"
-        assert machine.run(world, ctx, poll=0, dashboard=server.url) == Finished("end")
+        assert machine.run(world, ctx) == Finished("end")
         assert machine.run_id == run_id
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [run_id]
@@ -262,10 +263,12 @@ def test_resume_reuses_run_id() -> None:
 
 def test_steps_report_as_one_execution() -> None:
     with DashboardServer(port=0) as server:
-        machine = Machine("handoff", states=[Start(), Awaiting(), End()])
+        machine = Machine(
+            "handoff", states=[Start(), Awaiting(), End()], poll=0, dashboard=server.url
+        )
         world = {"screen": "start"}
         ctx = {"code": "000000"}
-        while machine.one_step(world, ctx, poll=0, dashboard=server.url) is None:
+        while machine.one_step(world, ctx) is None:
             pass
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [machine.run_id]
@@ -286,11 +289,11 @@ def test_strict_user_callback_stops_the_run_and_the_dashboard_still_reports() ->
         seen.append(("cycle", cycle.observed))
 
     with DashboardServer(port=0) as server:
-        machine = make_machine()
+        machine = make_machine(server.url)
         machine.on_observe(on_observe, suppress=False)
         machine.on_cycle(on_cycle)
         with pytest.raises(CallbackFailed) as failed:
-            machine.run({"stage": "form"}, {}, poll=0, dashboard=server.url)
+            machine.run({"stage": "form"}, {})
         cause = failed.value.__cause__
         assert isinstance(cause, ExceptionGroup)
         assert [str(exc) for exc in cause.exceptions] == ["user broke"]
@@ -305,9 +308,15 @@ def test_strict_user_callback_stops_the_run_and_the_dashboard_still_reports() ->
 
 def test_close_on_anomaly_leaves_the_server_up() -> None:
     with DashboardServer(port=0) as server:
-        machine = Machine("demo", states=[Blind()], unknown_grace_cycles=0)
+        machine = Machine(
+            "demo",
+            states=[Blind()],
+            unknown_grace_cycles=0,
+            poll=0,
+            dashboard=server.url,
+        )
         with pytest.raises(Anomaly) as excinfo:
-            machine.run({}, {}, poll=0, dashboard=server.url)
+            machine.run({}, {})
         assert excinfo.value.kind == "unknown"
         assert machine.run_id
         detail = get_json(f"{server.url}/api/runs/{machine.run_id}")
@@ -317,12 +326,15 @@ def test_close_on_anomaly_leaves_the_server_up() -> None:
         assert get_json(f"{server.url}/healthz") == HEALTHY
 
 
+@pytest.mark.parametrize("dashboard", [None, 8765, 0])
+def test_a_dashboard_that_is_not_a_flag_or_url_is_refused(dashboard) -> None:
+    with pytest.raises(TypeError, match="dashboard"):
+        make_machine(dashboard)
+
+
 @pytest.mark.parametrize(
     ("dashboard", "error"),
     [
-        (None, TypeError),
-        (8765, TypeError),
-        (0, TypeError),
         ("ftp://127.0.0.1:8765", ValueError),
         ("http://127.0.0.1:0", DashboardUnreachable),
     ],
@@ -331,12 +343,12 @@ def test_a_target_that_is_not_a_dashboard_url_does_not_start_the_run(
     dashboard, error
 ) -> None:
     world = {"stage": "form"}
-    machine = make_machine()
-    with pytest.raises(error):
-        machine.run(world, {}, poll=0, dashboard=dashboard)
+    machine = make_machine(dashboard)
+    for _ in range(2):
+        with pytest.raises(error):
+            machine.run(world, {})
     assert world["stage"] == "form"
     assert machine.run_id is None
-    assert isinstance(machine.run(world, {}, poll=0), Finished)
 
 
 def _run_script(
@@ -426,10 +438,10 @@ async def _async_cases() -> None:
             return False
 
     with DashboardServer(port=0) as server:
-        machine = AsyncMachine("demo", states=[Loading(), Ready()])
-        result = await machine.run(
-            {"stage": "loading"}, {}, poll=0, dashboard=server.url
+        machine = AsyncMachine(
+            "demo", states=[Loading(), Ready()], poll=0, dashboard=server.url
         )
+        result = await machine.run({"stage": "loading"}, {})
         assert isinstance(result, Finished)
         detail = get_json(f"{server.url}/api/runs/{machine.run_id}")
         assert [item["record"]["observed"] for item in detail["records"]] == [
@@ -439,14 +451,17 @@ async def _async_cases() -> None:
         assert detail["closed"] is True
 
         handoff = AsyncMachine(
-            "handoff", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()]
+            "handoff",
+            states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()],
+            poll=0,
+            dashboard=server.url,
         )
         world = {"screen": "start"}
         ctx = {"code": None}
-        paused = await handoff.run(world, ctx, poll=0, dashboard=server.url)
+        paused = await handoff.run(world, ctx)
         assert paused == Paused("awaiting", "code")
         ctx["code"] = "000000"
-        finished = await handoff.run(world, ctx, poll=0, dashboard=server.url)
+        finished = await handoff.run(world, ctx)
         assert finished == Finished("end")
         assert handoff.run_id
         resumed = get_json(f"{server.url}/api/runs/{handoff.run_id}")
@@ -462,30 +477,35 @@ async def _async_cases() -> None:
         async def on_cycle(cycle) -> None:
             seen.append(f"cycle:{cycle.observed}")
 
-        watched = AsyncMachine("demo", states=[Loading(), Ready()])
+        watched = AsyncMachine(
+            "demo", states=[Loading(), Ready()], poll=0, dashboard=server.url
+        )
         watched.on_observe(on_observe, suppress=False)
         watched.on_cycle(on_cycle)
         with pytest.raises(CallbackFailed):
-            await watched.run(
-                {"stage": "loading"},
-                {},
-                poll=0,
-                dashboard=server.url,
-            )
+            await watched.run({"stage": "loading"}, {})
         assert seen[0] == "loading"
         assert any(item.startswith("cycle:") for item in seen)
 
-        blind = AsyncMachine("blind", states=[AsyncBlind()], unknown_grace_cycles=0)
+        blind = AsyncMachine(
+            "blind",
+            states=[AsyncBlind()],
+            unknown_grace_cycles=0,
+            poll=0,
+            dashboard=server.url,
+        )
         with pytest.raises(Anomaly):
-            await blind.run({}, {}, poll=0, dashboard=server.url)
+            await blind.run({}, {})
         closed = get_json(f"{server.url}/api/runs/{blind.run_id}")
         assert closed["closed"] is True
         assert closed["records"]
         assert get_json(f"{server.url}/healthz") == HEALTHY
 
-    unwatched = AsyncMachine("demo", states=[Loading(), Ready()])
+    unwatched = AsyncMachine(
+        "demo", states=[Loading(), Ready()], poll=0, dashboard=nowhere()
+    )
     with pytest.raises(DashboardUnreachable):
-        await unwatched.run({"stage": "loading"}, {}, poll=0, dashboard=nowhere())
+        await unwatched.run({"stage": "loading"}, {})
     assert unwatched.run_id is None
 
 
@@ -539,16 +559,16 @@ class Sent(State):
 
 
 world = {{"stage": "form"}}
-machine = Machine("demo", states=[Form(), Sent()])
+machine = Machine("demo", states=[Form(), Sent()], poll=0, dashboard=True)
 try:
-    machine.run(world, {{}}, poll=0, dashboard=True)
+    machine.run(world, {{}})
 except DashboardNotInstalled as exc:
     assert DASHBOARD_INSTALL_COMMAND in str(exc), exc
     assert {DASHBOARD_INSTALL_COMMAND!r} in str(exc)
 else:
     raise SystemExit("expected DashboardNotInstalled")
 assert world["stage"] == "form"
-machine.run(world, {{}}, poll=0)
+Machine("demo", states=[Form(), Sent()], poll=0).run(world, {{}})
 assert world["stage"] == "sent"
 
 
@@ -574,15 +594,18 @@ class Ready(AsyncState):
 
 async def check_async():
     async_world = {{"stage": "loading"}}
-    async_machine = AsyncMachine("demo", states=[Loading(), Ready()])
+    async_machine = AsyncMachine(
+        "demo", states=[Loading(), Ready()], poll=0, dashboard=True
+    )
     try:
-        await async_machine.run(async_world, {{}}, poll=0, dashboard=True)
+        await async_machine.run(async_world, {{}})
     except DashboardNotInstalled as exc:
         assert DASHBOARD_INSTALL_COMMAND in str(exc)
     else:
         raise SystemExit("expected async DashboardNotInstalled")
     assert async_world["stage"] == "loading"
-    await async_machine.run(async_world, {{}}, poll=0)
+    plain = AsyncMachine("demo", states=[Loading(), Ready()], poll=0)
+    await plain.run(async_world, {{}})
     assert async_world["stage"] == "ready"
 
 

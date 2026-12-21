@@ -65,9 +65,9 @@ each `transitions` value labels its edge.
 
 | Signature | Purpose |
 | --- | --- |
-| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Run the execution: start it, or continue it past a handoff pause or after `one_step()`. Returns `Finished` or `Paused`. `dashboard=True` reports it to the dashboard already running on the local default URL. |
-| `machine.one_step(world, ctx, ..., every_observation=False)` | Run the execution one step: finish what the last call left, then stop right before the next `act()`. Returns `None` between steps, or `Finished` or `Paused`. Same arguments as `run()`; `every_observation=True` also stops at unknown observations and before an anomaly raises. |
+| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Build and validate. `poll` is the pause between observations, `max_cycles` caps the whole execution across calls, `should_stop` is checked before each `act()`, `sleep` performs the pause. `dashboard=True` reports every call to the dashboard already running on the local default URL; a URL names another one. |
+| `machine.run(world, ctx)` | Run the execution: start it, or continue it past a handoff pause or after `one_step()`. Returns `Finished` or `Paused`. |
+| `machine.one_step(world, ctx, only_valid_states=True)` | Run the execution one step: finish what the last call left, then stop right before the next `act()`. Returns `None` between steps, or `Finished` or `Paused`. `only_valid_states=False` also stops at unknown observations and before an anomaly raises. |
 | `machine.on_observe(callback, suppress=True)`, `on_cycle`, `on_unknown`, `on_anomaly`, `on_handoff` | Subscribe a callback to that event; returns the function that unsubscribes it. Subscribers stay across calls. With `suppress=False`, a raising subscriber stops the run with `CallbackFailed` after the others ran. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.matched(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
@@ -78,9 +78,10 @@ each `transitions` value labels its edge.
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
-`near_miss_max_missing`, `states`, `observed`, `evidence`,
-`run_id`. `run_id` is `None` until a call passes `dashboard`, then
-it stays for every later call of the execution. `Mode` is `"lenient"` or
+`near_miss_max_missing`, `poll`, `max_cycles`, `should_stop`,
+`sleep`, `dashboard`, `states`, `observed`, `evidence`, `run_id`.
+`run_id` is `None` until a watched call starts, then it stays for
+every later call of the execution. `Mode` is `"lenient"` or
 `"strict"`.
 
 ## Results and failures

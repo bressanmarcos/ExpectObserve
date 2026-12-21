@@ -88,7 +88,7 @@ class AsyncSent(AsyncState):
 
 
 def make_machine() -> Machine:
-    return Machine("demo", states=[Form(), Sent()])
+    return Machine("demo", states=[Form(), Sent()], poll=0)
 
 
 def test_a_suppressed_failure_is_logged_and_the_run_goes_on(caplog) -> None:
@@ -101,7 +101,7 @@ def test_a_suppressed_failure_is_logged_and_the_run_goes_on(caplog) -> None:
     machine.on_cycle(broken)
     machine.on_cycle(lambda cycle: seen.append(cycle.observed))
     with caplog.at_level(logging.WARNING, logger="expect_observe"):
-        result = machine.run({"stage": "form"}, {}, poll=0)
+        result = machine.run({"stage": "form"}, {})
 
     assert result == Finished("sent")
     assert seen == ["form", "sent"]
@@ -130,7 +130,7 @@ def test_strict_failures_run_every_subscriber_then_raise_together() -> None:
     machine.on_observe(quiet)
     machine.on_observe(second, suppress=False)
     with pytest.raises(CallbackFailed) as failed:
-        machine.run(world, {}, poll=0)
+        machine.run(world, {})
 
     assert calls == ["first", "quiet", "second"]
     cause = failed.value.__cause__
@@ -145,18 +145,18 @@ def test_unsubscribe_removes_only_that_registration() -> None:
     def note(cycle: Cycle) -> None:
         seen.append(cycle.cycle)
 
-    machine = Machine("demo", states=[Gate(), Sent()])
+    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
     stop = machine.on_cycle(note)
     machine.on_cycle(note)
     world = {"stage": "gate"}
     ctx = {"approved": False}
-    assert isinstance(machine.run(world, ctx, poll=0), Paused)
+    assert isinstance(machine.run(world, ctx), Paused)
     assert seen == [1, 1]
 
     stop()
     stop()
     ctx["approved"] = True
-    assert machine.run(world, ctx, poll=0) == Finished("sent")
+    assert machine.run(world, ctx) == Finished("sent")
     assert seen == [1, 1, 1, 2]
 
 
@@ -167,32 +167,32 @@ def test_any_handoff_subscriber_returning_true_resolves_the_pause() -> None:
         ctx["approved"] = True
         return True
 
-    machine = Machine("demo", states=[Gate(), Sent()])
+    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
     machine.on_handoff(lambda paused: False)
     machine.on_handoff(approve)
-    assert machine.run({"stage": "gate"}, ctx, poll=0) == Finished("sent")
+    assert machine.run({"stage": "gate"}, ctx) == Finished("sent")
 
 
 def test_a_suppressed_handoff_failure_leaves_the_execution_paused() -> None:
     def broken(_paused: Paused) -> bool:
         raise RuntimeError("chat down")
 
-    machine = Machine("demo", states=[Gate(), Sent()])
+    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
     machine.on_handoff(broken)
-    assert machine.run({"stage": "gate"}, {}, poll=0) == Paused("gate", "approval")
+    assert machine.run({"stage": "gate"}, {}) == Paused("gate", "approval")
 
 
 def test_anomaly_and_unknown_subscribers_see_the_episode(caplog) -> None:
     unknown: list[int] = []
     anomalies: list[str] = []
-    machine = Machine("demo", states=[Blind()], unknown_grace_cycles=1)
+    machine = Machine("demo", states=[Blind()], unknown_grace_cycles=1, poll=0)
     machine.on_unknown(lambda episode: unknown.append(episode.cycles))
     machine.on_anomaly(lambda anomaly: anomalies.append(anomaly.kind))
     with (
         caplog.at_level(logging.WARNING, logger="expect_observe"),
         pytest.raises(Anomaly),
     ):
-        machine.run({}, {}, poll=0)
+        machine.run({}, {})
 
     assert unknown == [1]
     assert anomalies == ["unknown"]
@@ -217,10 +217,10 @@ def test_async_suppressing_subscribers_run_concurrently() -> None:
             other_started.set()
             both.append("starts")
 
-        machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
+        machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()], poll=0)
         machine.on_observe(waits)
         machine.on_observe(starts)
-        result = await machine.run({"stage": "form"}, {}, poll=0)
+        result = await machine.run({"stage": "form"}, {})
         assert both[:2] == ["starts", "waits"]
         return result
 
@@ -240,11 +240,11 @@ def test_async_strict_subscribers_run_concurrently_and_raise_together() -> None:
 
             return callback
 
-        machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
+        machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()], poll=0)
         machine.on_cycle(strict("a"), suppress=False)
         machine.on_cycle(strict("b"), suppress=False)
         with pytest.raises(CallbackFailed) as failed:
-            await machine.run({"stage": "form"}, {}, poll=0)
+            await machine.run({"stage": "form"}, {})
 
         assert order == ["a start", "b start", "a end", "b end"]
         cause = failed.value.__cause__

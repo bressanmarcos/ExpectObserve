@@ -76,76 +76,76 @@ class StringChecks(State):
 
 def test_empty_states_rejected():
     with pytest.raises(ValueError, match="states must not be empty"):
-        Machine("demo", states=[])
+        Machine("demo", states=[], poll=0)
 
 
 def test_non_state_instance_rejected():
     with pytest.raises(ValueError, match="State instances"):
-        Machine("demo", states=cast("list[State]", [object()]))
+        Machine("demo", states=cast("list[State]", [object()]), poll=0)
 
 
 def test_state_class_instead_of_instance_rejected():
     with pytest.raises(ValueError, match="State instances"):
-        Machine("demo", states=cast("list[State]", [Ready]))
+        Machine("demo", states=cast("list[State]", [Ready]), poll=0)
 
 
 def test_empty_machine_name_rejected():
     with pytest.raises(ValueError, match="machine name"):
-        Machine("", states=[Ready()])
+        Machine("", states=[Ready()], poll=0)
 
 
 def test_state_without_name_rejected():
     with pytest.raises(ValueError, match="non-empty name"):
-        Machine("demo", states=[Nameless()])
+        Machine("demo", states=[Nameless()], poll=0)
 
 
 def test_duplicate_state_names_rejected():
     with pytest.raises(ValueError, match="duplicate state name"):
-        Machine("demo", states=[Ready(), Ready()])
+        Machine("demo", states=[Ready(), Ready()], poll=0)
 
 
 def test_transition_to_unknown_state_rejected():
     with pytest.raises(ValueError, match="dangling -> nowhere: unknown state"):
-        Machine("demo", states=[Dangling()])
+        Machine("demo", states=[Dangling()], poll=0)
 
 
 @pytest.mark.parametrize("state", [ZeroTimeout(), NegativeTimeout()])
 def test_non_positive_timeout_rejected(state):
     with pytest.raises(ValueError, match="timeout must be positive or None"):
-        Machine("demo", states=[state])
+        Machine("demo", states=[state], poll=0)
 
 
 def test_no_final_state_rejected_outside_perpetual():
     with pytest.raises(ValueError, match="no final state"):
-        Machine("demo", states=[NoFinal()])
+        Machine("demo", states=[NoFinal()], poll=0)
 
 
 def test_no_final_state_allowed_when_perpetual():
-    machine = Machine("demo", states=[NoFinal()], perpetual=True)
+    machine = Machine("demo", states=[NoFinal()], perpetual=True, poll=0)
     assert machine.perpetual is True
 
 
 def test_transitions_must_be_a_mapping():
     with pytest.raises(ValueError, match="transitions must be a mapping"):
-        Machine("demo", states=[ListTransitions()])
+        Machine("demo", states=[ListTransitions()], poll=0)
 
 
 def test_checks_must_not_be_a_string():
     with pytest.raises(ValueError, match="checks must be a tuple"):
-        Machine("demo", states=[StringChecks()])
+        Machine("demo", states=[StringChecks()], poll=0)
 
 
 def test_unknown_mode_rejected():
     with pytest.raises(ValueError, match="mode must be"):
-        Machine("demo", states=[Ready()], mode=cast("Mode", "loose"))
+        Machine("demo", states=[Ready()], mode=cast("Mode", "loose"), poll=0)
 
 
 def test_non_positive_act_budget_rejected():
     with pytest.raises(ValueError, match="max_acts_per_state"):
-        Machine("demo", states=[Ready()], max_acts_per_state=0)
+        Machine("demo", states=[Ready()], max_acts_per_state=0, poll=0)
 
 
 def test_states_indexed_by_name_in_order():
-    machine = Machine("demo", states=[NoFinal(), Ready()])
+    machine = Machine("demo", states=[NoFinal(), Ready()], poll=0)
     assert list(machine.states) == ["no_final", "ready"]
     assert isinstance(machine.states["ready"], Ready)

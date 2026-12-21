@@ -54,7 +54,7 @@ HEALTHY = {"ok": True, "service": "expect-observe-dashboard"}
 
 
 def make_machine() -> Machine:
-    return Machine("demo", states=[Form(), Sent()], near_miss_max_missing=2)
+    return Machine("demo", states=[Form(), Sent()], near_miss_max_missing=2, poll=0)
 
 
 def make_cycle(observed: str = "form", outcome: str | None = "expect:sent") -> Cycle:
@@ -84,7 +84,6 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
         result = machine.run(
             {"stage": "form"},
             {},
-            poll=0,
         )
         assert isinstance(result, Finished)
         assert reporter.close(timeout=5)
@@ -127,7 +126,7 @@ def test_machine_completes_with_dashboard_dead() -> None:
         timeout=0.2,
     )
     started = time.monotonic()
-    result = machine.run({"stage": "form"}, {}, poll=0)
+    result = machine.run({"stage": "form"}, {})
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
     assert elapsed < 1.0
@@ -146,7 +145,7 @@ def test_callback_returns_while_server_is_slow() -> None:
     machine = make_machine()
     reporter = DashboardReporter(machine, sender=slow_sender)
     started = time.monotonic()
-    result = machine.run({"stage": "form"}, {}, poll=0)
+    result = machine.run({"stage": "form"}, {})
     elapsed = time.monotonic() - started
     assert isinstance(result, Finished)
     assert elapsed < 1.0
@@ -208,12 +207,11 @@ def test_async_reporter_posts_without_blocking() -> None:
 
     async def main() -> None:
         with DashboardServer(port=0) as server:
-            machine = AsyncMachine("demo", states=[Loading(), Ready()])
+            machine = AsyncMachine("demo", states=[Loading(), Ready()], poll=0)
             reporter = AsyncDashboardReporter(machine, url=server.url)
             result = await machine.run(
                 {"stage": "loading"},
                 {},
-                poll=0,
             )
             assert isinstance(result, Finished)
             assert await reporter.close(timeout=5)
@@ -497,7 +495,7 @@ def test_on_observe_updates_dashboard_before_act() -> None:
             return Expect("sent")
 
     with DashboardServer(port=0) as server:
-        machine = Machine("demo", states=[SlowForm(), Sent()])
+        machine = Machine("demo", states=[SlowForm(), Sent()], poll=0)
         reporter = DashboardReporter(machine, url=server.url)
         result: dict[str, Any] = {}
 
@@ -505,7 +503,6 @@ def test_on_observe_updates_dashboard_before_act() -> None:
             result["value"] = machine.run(
                 {"stage": "form"},
                 {},
-                poll=0,
             )
 
         worker = threading.Thread(target=run)
@@ -576,16 +573,17 @@ def test_unknown_gap_keeps_the_move_from_the_last_confirmed_state() -> None:
         return sleep
 
     with DashboardServer(port=0) as server:
-        machine = Machine("gap", states=[Ready(), DoneState()], unknown_grace_cycles=3)
-        reporter = DashboardReporter(machine, url=server.url)
         world = {"stage": "ready", "blanks": 0}
-        machine.on_unknown(lambda episode: None)
-        machine.run(
-            world,
-            {},
+        machine = Machine(
+            "gap",
+            states=[Ready(), DoneState()],
+            unknown_grace_cycles=3,
             poll=0,
             sleep=sleep_for(world),
         )
+        reporter = DashboardReporter(machine, url=server.url)
+        machine.on_unknown(lambda episode: None)
+        machine.run(world, {})
         assert reporter.close(timeout=5)
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert runs[0]["last_label"] == "done"
@@ -619,13 +617,12 @@ def test_ambiguous_run_is_labeled_ambiguous() -> None:
             return {"shared": world["both"]}
 
     with DashboardServer(port=0) as server:
-        machine = Machine("tie", states=[Left(), Right()], perpetual=True)
+        machine = Machine("tie", states=[Left(), Right()], perpetual=True, poll=0)
         reporter = DashboardReporter(machine, url=server.url)
         try:
             machine.run(
                 {"both": True},
                 {},
-                poll=0,
             )
         except Anomaly as anomaly:
             assert anomaly.kind == "ambiguous"

@@ -118,18 +118,18 @@ class AsyncIdle(AsyncState):
 
 def build(kind, **kwargs):
     if kind == "sync":
-        return Machine("demo", states=[Start(), Awaiting(), End()], **kwargs)
+        return Machine("demo", states=[Start(), Awaiting(), End()], poll=0, **kwargs)
     return AsyncMachine(
-        "demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()], **kwargs
+        "demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()], poll=0, **kwargs
     )
 
 
-def drive(kind, machine, method, world, ctx, **kwargs):
+def drive(kind, machine, method, world, ctx):
     """Call a machine method through the loop matching ``kind``."""
     call = getattr(machine, method)
     if kind == "sync":
-        return call(world, ctx, poll=0, **kwargs)
-    return asyncio.run(call(world, ctx, poll=0, **kwargs))
+        return call(world, ctx)
+    return asyncio.run(call(world, ctx))
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
@@ -184,33 +184,28 @@ def test_anomaly_and_run_refused(kind):
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
 def test_perpetual_stop(kind):
-    if kind == "sync":
-        machine = Machine(
-            "rest", states=[Idle()], perpetual=True, max_acts_per_state=None
-        )
-    else:
-        machine = AsyncMachine(
-            "rest", states=[AsyncIdle()], perpetual=True, max_acts_per_state=None
-        )
     ctx = {"acts": 0}
-    result = drive(
-        kind,
-        machine,
-        "run",
-        {"screen": "idle"},
-        ctx,
-        max_cycles=None,
-        should_stop=lambda: ctx["acts"] >= 3,
-    )
+    settings: dict[str, Any] = {
+        "perpetual": True,
+        "max_acts_per_state": None,
+        "poll": 0,
+        "max_cycles": None,
+        "should_stop": lambda: ctx["acts"] >= 3,
+    }
+    if kind == "sync":
+        machine = Machine("rest", states=[Idle()], **settings)
+    else:
+        machine = AsyncMachine("rest", states=[AsyncIdle()], **settings)
+    result = drive(kind, machine, "run", {"screen": "idle"}, ctx)
     assert result == Finished("idle")
     assert ctx["acts"] == 3
 
 
 def test_mixing_sync_and_async_states_is_refused():
     with pytest.raises(ValueError, match="do not mix"):
-        Machine("mixed", states=cast("Any", [Start(), AsyncEnd()]))
+        Machine("mixed", states=cast("Any", [Start(), AsyncEnd()]), poll=0)
     with pytest.raises(ValueError, match="do not mix"):
-        AsyncMachine("mixed", states=cast("Any", [AsyncStart(), End()]))
+        AsyncMachine("mixed", states=cast("Any", [AsyncStart(), End()]), poll=0)
 
 
 def test_async_evidence_collection_is_sequential():
@@ -240,9 +235,9 @@ def test_async_evidence_collection_is_sequential():
         return Probe()
 
     machine = AsyncMachine(
-        "probe", states=[make_state("start"), make_state("end", is_final=True)]
+        "probe", states=[make_state("start"), make_state("end", is_final=True)], poll=0
     )
-    result = asyncio.run(machine.run({"screen": "start"}, {}, poll=0))
+    result = asyncio.run(machine.run({"screen": "start"}, {}))
     assert result == Finished("end")
     assert peak == 1
     assert order[:2] == ["start", "end"]
@@ -254,17 +249,22 @@ def test_async_sleep_is_injectable():
     async def fake_sleep(seconds):
         pauses.append(seconds)
 
-    machine = AsyncMachine("demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()])
-    ctx = {"code": "000000"}
-    result = asyncio.run(
-        machine.run({"screen": "start"}, ctx, poll=0.25, sleep=fake_sleep)
+    machine = AsyncMachine(
+        "demo",
+        states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()],
+        poll=0.25,
+        sleep=fake_sleep,
     )
+    ctx = {"code": "000000"}
+    result = asyncio.run(machine.run({"screen": "start"}, ctx))
     assert result == Finished("end")
     assert pauses == [0.25, 0.25]
 
 
 def test_async_diagrams_and_observe_share_the_core():
-    machine = AsyncMachine("demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()])
+    machine = AsyncMachine(
+        "demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()], poll=0
+    )
     assert "start --> awaiting" in machine.to_mermaid()
     assert asyncio.run(machine.observe({"screen": "awaiting"})) == "awaiting"
     assert asyncio.run(machine.matched({"screen": "end"})) == ["end"]

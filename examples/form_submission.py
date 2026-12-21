@@ -19,14 +19,14 @@ def main() -> None:
     page = FakePage()
     ctx: dict[str, Any] = {"name": "Example User", "email": "not-an-email"}
 
-    print(machine.run(page, ctx, poll=0).state)
+    print(machine.run(page, ctx).state)
     print(page.submitted)
     print(machine.to_mermaid())
 
 
 def build_machine() -> Machine:
     """Build the form machine: form, validation error, success."""
-    return Machine("signup_form", states=[Form(), ValidationError(), Success()])
+    return Machine("signup_form", states=[Form(), ValidationError(), Success()], poll=0)
 
 
 class Form(State):

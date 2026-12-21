@@ -83,9 +83,10 @@ def test_popup_returns_to_previous_in_strict_with_wildcard() -> None:
             "popup",
             states=[Origin(), Banner(), final_state("inbox")()],
             mode="strict",
+            poll=0,
         )
         world = {"screen": origin, "banner": False, "banner_shown": False}
-        assert machine.run(world, ctx={}, poll=0).state == "inbox"
+        assert machine.run(world, ctx={}).state == "inbox"
         assert not machine.observed[("banner", origin)]["dynamic"]
         assert "banner -.-> banner_any : close" in machine.to_mermaid()
         assert f"banner --> {origin}" not in machine.to_mermaid()
@@ -101,8 +102,9 @@ def test_strict_observation_covered_by_wildcard() -> None:
             final_state("surprise")(),
         ],
         mode="strict",
+        poll=0,
     )
-    result = machine.run({"screen": "start"}, ctx={"next": "surprise"}, poll=0)
+    result = machine.run({"screen": "start"}, ctx={"next": "surprise"})
     assert result.state == "surprise"
     assert not machine.observed[("start", "surprise")]["dynamic"]
     declared, dynamic = machine.edges()
@@ -140,9 +142,9 @@ def test_expectation_still_breaks_ties_under_wildcard() -> None:
         def detect(self, world):
             return world["error"]
 
-    machine = Machine("tie", states=[Start(), Inbox(), Error()], mode="strict")
+    machine = Machine("tie", states=[Start(), Inbox(), Error()], mode="strict", poll=0)
     world = {"screen": "start", "inbox": False, "error": False}
-    assert machine.run(world, ctx={}, poll=0).state == "inbox"
+    assert machine.run(world, ctx={}).state == "inbox"
 
 
 def test_named_label_wins_over_wildcard_in_diagrams() -> None:
@@ -159,8 +161,9 @@ def test_named_label_wins_over_wildcard_in_diagrams() -> None:
             final_state("error")(),
         ],
         mode="strict",
+        poll=0,
     )
-    machine.run({"screen": "start"}, ctx={"next": "inbox"}, poll=0)
+    machine.run({"screen": "start"}, ctx={"next": "inbox"})
     mermaid = machine.to_mermaid()
     assert "start --> inbox : specific" in mermaid
     assert 'state "any state" as start_any' in mermaid
@@ -187,9 +190,10 @@ def test_strict_wildcard_rejects_unknown_expected_name(target: str) -> None:
             final_state("inbox")(),
         ],
         mode="strict",
+        poll=0,
     )
     with pytest.raises(Anomaly) as excinfo:
-        machine.run({"screen": "start"}, ctx={"next": "inbox"}, poll=0)
+        machine.run({"screen": "start"}, ctx={"next": "inbox"})
     assert excinfo.value.kind == "undeclared"
     assert "not a state in this machine" in excinfo.value.detail
 
@@ -205,7 +209,7 @@ def test_wildcard_name_is_reserved_and_unknown_targets_rejected() -> None:
             return True
 
     with pytest.raises(ValueError, match="reserved"):
-        Machine("reserved", states=[Reserved()])
+        Machine("reserved", states=[Reserved()], poll=0)
 
     class Typo(State):
         name = "typo"
@@ -215,7 +219,7 @@ def test_wildcard_name_is_reserved_and_unknown_targets_rejected() -> None:
             return True
 
     with pytest.raises(ValueError, match="unknown state"):
-        Machine("typo", states=[Typo(), final_state("inbox")()])
+        Machine("typo", states=[Typo(), final_state("inbox")()], poll=0)
 
 
 def test_lenient_is_unchanged() -> None:
@@ -228,8 +232,9 @@ def test_lenient_is_unchanged() -> None:
             final_state("surprise")(),
         ],
         mode="lenient",
+        poll=0,
     )
-    result = machine.run({"screen": "start"}, ctx={"next": "surprise"}, poll=0)
+    result = machine.run({"screen": "start"}, ctx={"next": "surprise"})
     assert result.state == "surprise"
     assert machine.observed[("start", "surprise")]["dynamic"]
     assert "start --> surprise : dynamic" in machine.to_mermaid()
@@ -267,7 +272,8 @@ def test_async_wildcard_in_strict() -> None:
         "async-wildcard",
         states=[Start(), Inbox(), Surprise()],
         mode=cast("Any", "strict"),
+        poll=0,
     )
-    result = asyncio.run(machine.run({"screen": "start"}, ctx={}, poll=0))
+    result = asyncio.run(machine.run({"screen": "start"}, ctx={}))
     assert result.state == "surprise"
     assert not machine.observed[("start", "surprise")]["dynamic"]

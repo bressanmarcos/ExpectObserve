@@ -64,8 +64,9 @@ def run_machine(
             final_state("surprise")(),
         ],
         mode=cast("Any", mode),
+        poll=0,
     )
-    machine.run({"screen": "start"}, ctx={"next": next_screen}, poll=0)
+    machine.run({"screen": "start"}, ctx={"next": next_screen})
     return machine
 
 
@@ -119,8 +120,8 @@ def test_stay_tie_break_favors_current_state() -> None:
         def detect(self, world: dict[str, bool]) -> bool:
             return world["ready"]
 
-    machine = Machine("stay", states=[Waiting(), Ready()], mode="strict")
-    result = machine.run({"waiting": True, "ready": False}, ctx={"cycles": 1}, poll=0)
+    machine = Machine("stay", states=[Waiting(), Ready()], mode="strict", poll=0)
+    result = machine.run({"waiting": True, "ready": False}, ctx={"cycles": 1})
     assert result.state == "ready"
 
 
@@ -216,7 +217,7 @@ def test_async_none_and_multi_expect() -> None:
             return world["screen"] == "inbox"
 
     machine = AsyncMachine(
-        "async-outcomes", states=[Start(), Inbox(), Error()], mode="strict"
+        "async-outcomes", states=[Start(), Inbox(), Error()], mode="strict", poll=0
     )
-    result = asyncio.run(machine.run({"screen": "start"}, ctx={}, poll=0))
+    result = asyncio.run(machine.run({"screen": "start"}, ctx={}))
     assert result.state == "error"

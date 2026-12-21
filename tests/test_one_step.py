@@ -69,8 +69,9 @@ class Gate(State):
         return Expect("c")
 
 
-def chain() -> Machine:
-    return Machine("chain", states=[A(), B(), C()])
+def chain(**kwargs) -> Machine:
+    kwargs.setdefault("poll", 0)
+    return Machine("chain", states=[A(), B(), C()], **kwargs)
 
 
 def world_at(stage: str) -> dict:
@@ -83,7 +84,7 @@ def test_the_first_step_only_observes() -> None:
     machine.on_observe(lambda observation: seen.append(observation.candidates))
     world = world_at("a")
 
-    assert machine.one_step(world, {}, poll=0) is None
+    assert machine.one_step(world, {}) is None
     assert world["acts"] == []
     assert seen == [("a",)]
 
@@ -92,10 +93,10 @@ def test_each_step_runs_one_action_and_stops_before_the_next() -> None:
     machine = chain()
     world = world_at("a")
 
-    assert machine.one_step(world, {}, poll=0) is None
-    assert machine.one_step(world, {}, poll=0) is None
+    assert machine.one_step(world, {}) is None
+    assert machine.one_step(world, {}) is None
     assert world["acts"] == ["a"]
-    assert machine.one_step(world, {}, poll=0) == Finished("c")
+    assert machine.one_step(world, {}) == Finished("c")
     assert world["acts"] == ["a", "b"]
 
 
@@ -105,103 +106,90 @@ def test_a_cycle_is_reported_once_when_its_turn_finishes() -> None:
     machine.on_cycle(lambda cycle: cycles.append((cycle.cycle, cycle.outcome)))
     world = world_at("a")
 
-    machine.one_step(world, {}, poll=0)
+    machine.one_step(world, {})
     assert cycles == []
-    machine.one_step(world, {}, poll=0)
+    machine.one_step(world, {})
     assert cycles == [(1, "expect:b")]
-    machine.one_step(world, {}, poll=0)
+    machine.one_step(world, {})
     assert [number for number, _ in cycles] == [1, 2, 3]
 
 
 def test_unknown_cycles_are_observed_through_by_default() -> None:
     world = world_at("between")
     observed: list[int] = []
-    machine = chain()
-    machine.on_observe(lambda observation: observed.append(observation.cycle))
 
     def settle(_seconds: float) -> None:
         world["stage"] = "a"
 
-    assert machine.one_step(world, {}, poll=0, sleep=settle) is None
+    machine = chain(sleep=settle)
+    machine.on_observe(lambda observation: observed.append(observation.cycle))
+
+    assert machine.one_step(world, {}) is None
     assert observed == [1, 2]
     assert world["acts"] == []
 
 
-def test_every_observation_also_stops_at_an_unknown_one() -> None:
+def test_without_only_valid_states_it_also_stops_at_an_unknown_one() -> None:
     world = world_at("between")
     rests: list[float] = []
-    machine = chain()
+    machine = chain(poll=3.0, sleep=rests.append)
 
-    def rest(seconds: float) -> None:
-        rests.append(seconds)
-
-    assert machine.one_step(world, {}, sleep=rest, every_observation=True) is None
+    assert machine.one_step(world, {}, only_valid_states=False) is None
     assert rests == []
     world["stage"] = "a"
-    assert machine.one_step(world, {}, sleep=rest, every_observation=True) is None
+    assert machine.one_step(world, {}, only_valid_states=False) is None
     assert rests == [3.0]
     assert world["acts"] == []
 
 
-def test_every_observation_stops_before_an_anomaly_raises() -> None:
+def test_without_only_valid_states_it_stops_before_an_anomaly_raises() -> None:
     anomalies: list[str] = []
-    machine = Machine("chain", states=[A(), B(), C()], unknown_grace_cycles=0)
+    machine = chain(unknown_grace_cycles=0)
     machine.on_anomaly(lambda anomaly: anomalies.append(anomaly.kind))
     world = world_at("nowhere")
 
-    assert machine.one_step(world, {}, poll=0, every_observation=True) is None
+    assert machine.one_step(world, {}, only_valid_states=False) is None
     assert anomalies == []
     with pytest.raises(Anomaly, match="unknown"):
-        machine.one_step(world, {}, poll=0, every_observation=True)
+        machine.one_step(world, {}, only_valid_states=False)
     assert anomalies == ["unknown"]
 
 
-def test_without_the_flag_an_anomaly_raises_in_the_step_that_observed_it() -> None:
-    machine = Machine("chain", states=[A(), B(), C()], unknown_grace_cycles=0)
+def test_by_default_an_anomaly_raises_in_the_step_that_observed_it() -> None:
+    machine = chain(unknown_grace_cycles=0)
     with pytest.raises(Anomaly, match="unknown"):
-        machine.one_step(world_at("nowhere"), {}, poll=0)
+        machine.one_step(world_at("nowhere"), {})
 
 
 def test_run_continues_a_stepped_execution() -> None:
     machine = chain()
     world = world_at("a")
-    machine.one_step(world, {}, poll=0)
+    machine.one_step(world, {})
 
-    assert machine.run(world, {}, poll=0) == Finished("c")
+    assert machine.run(world, {}) == Finished("c")
     assert world["acts"] == ["a", "b"]
 
 
-def test_a_rejected_argument_keeps_the_step() -> None:
-    machine = chain()
-    world = world_at("a")
-    machine.one_step(world, {}, poll=0)
-
-    with pytest.raises(ValueError):
-        machine.one_step(world, {}, poll=-1)
-    assert machine.one_step(world, {}, poll=0) is None
-    assert world["acts"] == ["a"]
-
-
 def test_a_handoff_pause_continues_through_one_step() -> None:
-    machine = Machine("gate", states=[Gate(), C()])
+    machine = Machine("gate", states=[Gate(), C()], poll=0)
     world = world_at("gate")
     ctx: dict = {}
 
-    assert machine.one_step(world, ctx, poll=0) is None
-    assert machine.one_step(world, ctx, poll=0) == Paused("gate", "approval")
+    assert machine.one_step(world, ctx) is None
+    assert machine.one_step(world, ctx) == Paused("gate", "approval")
     ctx["approved"] = True
-    assert machine.one_step(world, ctx, poll=0) is None
+    assert machine.one_step(world, ctx) is None
     assert world["acts"] == ["gate"]
-    assert machine.one_step(world, ctx, poll=0) == Finished("c")
+    assert machine.one_step(world, ctx) == Finished("c")
     assert world["acts"] == ["gate", "gate"]
 
 
 def test_a_finished_execution_takes_no_more_steps() -> None:
     machine = chain()
     world = world_at("c")
-    assert machine.one_step(world, {}, poll=0) == Finished("c")
+    assert machine.one_step(world, {}) == Finished("c")
     with pytest.raises(MachineAlreadyRan):
-        machine.one_step(world, {}, poll=0)
+        machine.one_step(world, {})
 
 
 def test_a_world_changed_between_steps_is_never_acted_on() -> None:
@@ -209,29 +197,38 @@ def test_a_world_changed_between_steps_is_never_acted_on() -> None:
     machine = chain()
     machine.on_cycle(cycles.append)
     world = world_at("a")
-    machine.one_step(world, {}, poll=0)
+    machine.one_step(world, {})
 
     world["stage"] = "b"
-    assert machine.one_step(world, {}, poll=0) is None
+    assert machine.one_step(world, {}) is None
     assert world["acts"] == []
     assert cycles[0].outcome == "aborted"
 
 
 def test_max_cycles_counts_across_steps() -> None:
-    machine = chain()
+    machine = chain(max_cycles=2)
     world = world_at("a")
-    machine.one_step(world, {}, poll=0, max_cycles=2)
-    machine.one_step(world, {}, poll=0, max_cycles=2)
+    machine.one_step(world, {})
+    machine.one_step(world, {})
     with pytest.raises(Anomaly, match="max_cycles"):
-        machine.one_step(world, {}, poll=0, max_cycles=2)
+        machine.one_step(world, {})
+
+
+def test_max_cycles_counts_across_a_handoff_pause() -> None:
+    machine = Machine("gate", states=[Gate(), C()], poll=0, max_cycles=1)
+    world = world_at("gate")
+    assert machine.run(world, {}) == Paused("gate", "approval")
+    with pytest.raises(Anomaly, match="max_cycles"):
+        machine.run(world, {"approved": True})
 
 
 def test_should_stop_ends_the_execution_before_the_next_action() -> None:
-    machine = chain()
+    stop = [False]
+    machine = chain(should_stop=lambda: stop[0])
     world = world_at("a")
-    machine.one_step(world, {}, poll=0)
-    stopped = machine.one_step(world, {}, poll=0, should_stop=lambda: True)
-    assert stopped == Finished("b")
+    machine.one_step(world, {})
+    stop[0] = True
+    assert machine.one_step(world, {}) == Finished("b")
     assert world["acts"] == ["a"]
 
 
@@ -259,16 +256,16 @@ class AsyncC(AsyncState):
 def test_the_async_machine_steps_too() -> None:
     async def main() -> None:
         observed: list[Observation] = []
-        machine = AsyncMachine("chain", states=[AsyncA(), AsyncC()])
+        machine = AsyncMachine("chain", states=[AsyncA(), AsyncC()], poll=0)
 
         async def note(observation: Observation) -> None:
             observed.append(observation)
 
         machine.on_observe(note)
         world = world_at("a")
-        assert await machine.one_step(world, {}, poll=0) is None
+        assert await machine.one_step(world, {}) is None
         assert world["acts"] == []
-        assert await machine.one_step(world, {}, poll=0) == Finished("c")
+        assert await machine.one_step(world, {}) == Finished("c")
         assert world["acts"] == ["a"]
         assert len(observed) == 2
 

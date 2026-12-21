@@ -23,7 +23,7 @@ page is, so the same shape works for a robot, a file, or an API.
 ## Watch a run
 
 The dashboard is not part of the core install. Install it, start
-it, then pass `dashboard=True` to `run()`:
+it, then build the machine with `dashboard=True`:
 
 ```bash
 pip install "expect-observe[dashboard]"
@@ -147,33 +147,33 @@ class Inbox(State):
         return page.locator("#inbox").is_visible()
 
 
-machine = Machine("login", states=[LoginForm(), LoginError(), Inbox()])
-print(machine.to_mermaid())
-# stateDiagram-v2
-#     state "Login form" as login_form
-#     note right of login_form: email field
-#     note right of login_form: password field
-#     note right of login_form: no error banner
-#     state "Login error" as login_error
-#     login_error --> login_form : retry
-#     login_form --> inbox : signed in
-#     login_form --> login_error : rejected
-#     inbox --> [*]
-
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page()
     page.set_content(LOGIN_PAGE)
+    machine = Machine(
+        "login",
+        states=[LoginForm(), LoginError(), Inbox()],
+        poll=0.05,
+        sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
+    )
+    print(machine.to_mermaid())
+    # stateDiagram-v2
+    #     state "Login form" as login_form
+    #     note right of login_form: email field
+    #     note right of login_form: password field
+    #     note right of login_form: no error banner
+    #     state "Login error" as login_error
+    #     login_error --> login_form : retry
+    #     login_form --> inbox : signed in
+    #     login_form --> login_error : rejected
+    #     inbox --> [*]
+
     ctx = {
         "email": "ada@example.com",
         "passwords": ["wrong password", "correct horse"],
     }
-    result = machine.run(
-        page,
-        ctx=ctx,
-        poll=0.05,
-        sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
-    )
+    result = machine.run(page, ctx=ctx)
     print(result.state)
     # inbox
     browser.close()

@@ -26,18 +26,18 @@ def main() -> None:
         "code": None,
     }
 
-    paused = machine.run(page, ctx, poll=0)
+    paused = machine.run(page, ctx)
     print(paused)
 
     # A human reads the code from their mailbox or authenticator app.
     # The handoff was a pause, so the same machine continues the job.
     ctx["code"] = "000000"
-    print(machine.run(page, ctx, poll=0).state)
+    print(machine.run(page, ctx).state)
 
 
 def build_machine() -> Machine:
     """Build the login machine: form, code prompt, inbox."""
-    return Machine("login", states=[LoginForm(), AwaitingCode(), Inbox()])
+    return Machine("login", states=[LoginForm(), AwaitingCode(), Inbox()], poll=0)
 
 
 class LoginForm(State):

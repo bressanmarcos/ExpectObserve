@@ -49,9 +49,9 @@ class Inbox(State):
         return page["screen"] == "inbox"
 
 
-machine = Machine("login", states=[LoginForm(), LoginError(), Inbox()])
+machine = Machine("login", states=[LoginForm(), LoginError(), Inbox()], poll=0)
 page = {"screen": "login", "email_field": True, "password_field": True, "error": False}
-print(machine.run(page, ctx={}, poll=0).state)
+print(machine.run(page, ctx={}).state)
 ```
 
 Replace the dict reads with locators and the dict writes with clicks.
@@ -102,9 +102,9 @@ class Confirmed(State):
         return "baseline" in ctx and page["messages"] > ctx["baseline"]
 
 
-machine = Machine("send", states=[Compose(), Confirming(), Confirmed()])
+machine = Machine("send", states=[Compose(), Confirming(), Confirmed()], poll=0)
 page = {"screen": "compose", "messages": 0}
-print(machine.run(page, ctx={}, poll=0).state, page["messages"])
+print(machine.run(page, ctx={}).state, page["messages"])
 ```
 
 The baseline in `ctx` is what makes the confirmation about this
@@ -153,8 +153,8 @@ class Done(State):
         return page["screen"] == "done"
 
 
-machine = Machine("demo", states=[ExpensiveCheck(), Done()])
-print(machine.run({"screen": "expensive"}, ctx={}, poll=0).state)
+machine = Machine("demo", states=[ExpensiveCheck(), Done()], poll=0)
+print(machine.run({"screen": "expensive"}, ctx={}).state)
 ```
 
 The same flag on the machine, `Machine(..., reobserve_before_act=False)`,
@@ -209,9 +209,11 @@ class Done(State):
         return page["screen"] == "done"
 
 
-machine = Machine("shop", states=[Page(), CookieBanner(), Done()], mode="strict")
+machine = Machine(
+    "shop", states=[Page(), CookieBanner(), Done()], mode="strict", poll=0
+)
 page = {"screen": "page", "banner": True}
-print(machine.run(page, ctx={}, poll=0).state)
+print(machine.run(page, ctx={}).state)
 ```
 
 Closing the modal returns `None`: the action was self-contained,

@@ -31,13 +31,13 @@ class Inbox(State):
         return page["screen"] == "inbox"
 
 
-machine = Machine("login", states=[CodePrompt(), Inbox()])
+machine = Machine("login", states=[CodePrompt(), Inbox()], poll=0)
 page = {"screen": "code"}
 ctx = {"code": None}
-paused = machine.run(page, ctx, poll=0)
+paused = machine.run(page, ctx)
 print(paused.state, paused.need)
 ctx["code"] = "000000"
-print(machine.run(page, ctx, poll=0).state)
+print(machine.run(page, ctx).state)
 ```
 
 - `handoff = True` plus a declared `need`: `Done()` here pauses
@@ -91,9 +91,9 @@ def collect_code(paused):
     return True
 
 
-machine = Machine("login", states=[CodePrompt(), Inbox()])
+machine = Machine("login", states=[CodePrompt(), Inbox()], poll=0)
 machine.on_handoff(collect_code)
-result = machine.run({"screen": "code"}, ctx, poll=0)
+result = machine.run({"screen": "code"}, ctx)
 print(result.state)
 ```
 

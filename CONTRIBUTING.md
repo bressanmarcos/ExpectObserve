@@ -79,7 +79,7 @@ pull request.
 
 Core tests never open a browser. A fake world carries just the surface the
 detectors read: the framework calls no method on it, and pausing is
-the injectable `sleep` callback of `run()`, `time.sleep` by default.
+the machine's injectable `sleep` callback, `time.sleep` by default.
 The dashboard page is the exception: those tests open Chromium with
 Playwright, already a dev dependency, and assert what the page shows.
 
@@ -113,12 +113,12 @@ class Ready(State):
 
 
 def build_machine() -> Machine:
-    return Machine("demo", states=[Loading(), Ready()])
+    return Machine("demo", states=[Loading(), Ready()], poll=0)
 
 
 def test_loading_reaches_ready() -> None:
     machine = build_machine()
-    assert machine.run(FakePage("loading"), ctx=None, poll=0) == "ready"
+    assert machine.run(FakePage("loading"), ctx=None) == "ready"
     assert ("loading", "ready") in machine.observed
 ```
 

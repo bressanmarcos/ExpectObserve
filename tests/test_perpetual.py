@@ -103,24 +103,20 @@ class FinishedState(State):
 
 def cycling_machine(**kwargs) -> Machine:
     """Two states handing the page back and forth, no final state."""
+    kwargs.setdefault("poll", 0)
     return Machine("cycle", states=[CycleA(), CycleB()], perpetual=True, **kwargs)
 
 
 def resting_machine(**kwargs) -> Machine:
     """One resting state that stays, guards off as configured."""
+    kwargs.setdefault("poll", 0)
     return Machine("rest", states=[Idle()], perpetual=True, **kwargs)
 
 
 def test_perpetual_cycles_without_final_and_stops_cleanly() -> None:
-    machine = cycling_machine()
     ctx = {"acts": 0}
-    result = machine.run(
-        FakePage("a"),
-        ctx,
-        poll=0,
-        max_cycles=None,
-        should_stop=lambda: ctx["acts"] >= 10,
-    )
+    machine = cycling_machine(max_cycles=None, should_stop=lambda: ctx["acts"] >= 10)
+    result = machine.run(FakePage("a"), ctx)
     assert result.state in ("a", "b")
     assert ctx["acts"] == 10
     assert machine.observed[("a", "b")]["count"] >= 4
@@ -128,87 +124,71 @@ def test_perpetual_cycles_without_final_and_stops_cleanly() -> None:
 
 
 def test_perpetual_run_is_still_a_single_run() -> None:
-    machine = resting_machine(max_acts_per_state=None)
     ctx = {"acts": 0}
-    result = machine.run(
-        FakePage("idle"),
-        ctx,
-        poll=0,
+    machine = resting_machine(
+        max_acts_per_state=None,
         max_cycles=None,
         should_stop=lambda: ctx["acts"] >= 3,
     )
+    result = machine.run(FakePage("idle"), ctx)
     assert result == Finished("idle")
     with pytest.raises(MachineAlreadyRan):
-        machine.run(FakePage("idle"), ctx, poll=0, max_cycles=None)
+        machine.run(FakePage("idle"), ctx)
 
 
 def test_resting_stay_without_act_budget() -> None:
-    machine = resting_machine(max_acts_per_state=None)
     ctx = {"acts": 0}
-    result = machine.run(
-        FakePage("idle"),
-        ctx,
-        poll=0,
+    machine = resting_machine(
+        max_acts_per_state=None,
         max_cycles=None,
         should_stop=lambda: ctx["acts"] >= 200,
     )
+    result = machine.run(FakePage("idle"), ctx)
     assert result == Finished("idle")
     assert ctx["acts"] == 200
 
 
 def test_resting_stay_still_bounded_when_budget_kept() -> None:
-    machine = resting_machine(max_acts_per_state=5)
+    machine = resting_machine(max_acts_per_state=5, max_cycles=None)
     with pytest.raises(Anomaly) as excinfo:
-        machine.run(FakePage("idle"), {"acts": 0}, poll=0, max_cycles=None)
+        machine.run(FakePage("idle"), {"acts": 0})
     assert excinfo.value.kind == "act_budget"
 
 
 def test_timeout_none_disables_the_clock() -> None:
-    machine = resting_machine(max_acts_per_state=None)
     ctx = {"acts": 0}
-    started = time.time()
-    result = machine.run(
-        FakePage("idle"),
-        ctx,
+    machine = resting_machine(
+        max_acts_per_state=None,
         poll=0.02,
         max_cycles=None,
         should_stop=lambda: ctx["acts"] >= 10,
     )
+    started = time.time()
+    result = machine.run(FakePage("idle"), ctx)
     assert result == Finished("idle")
     assert time.time() - started >= 0.15
 
 
 def test_max_cycles_none_runs_past_the_default_cap() -> None:
-    machine = cycling_machine()
     ctx = {"acts": 0}
-    machine.run(
-        FakePage("a"),
-        ctx,
-        poll=0,
-        max_cycles=None,
-        should_stop=lambda: ctx["acts"] >= 1500,
-    )
+    machine = cycling_machine(max_cycles=None, should_stop=lambda: ctx["acts"] >= 1500)
+    machine.run(FakePage("a"), ctx)
     assert ctx["acts"] == 1500
 
 
 def test_max_cycles_cap_still_raises_when_set() -> None:
-    machine = cycling_machine()
+    machine = cycling_machine(max_cycles=7)
     with pytest.raises(Anomaly) as excinfo:
-        machine.run(FakePage("a"), {"acts": 0}, poll=0, max_cycles=7)
+        machine.run(FakePage("a"), {"acts": 0})
     assert excinfo.value.kind == "max_cycles"
 
 
 def test_anomaly_still_raises_in_perpetual_mode() -> None:
-    machine = resting_machine(max_acts_per_state=None)
+    machine = resting_machine(max_acts_per_state=None, max_cycles=None)
     seen: list[str] = []
     with pytest.raises(Anomaly) as excinfo:
         machine.on_anomaly(lambda anomaly: seen.append(anomaly.kind))
-        machine.run(
-            FakePage("nowhere"),
-            {"acts": 0},
-            poll=0,
-            max_cycles=None,
-        )
+        machine.run(FakePage("nowhere"), {"acts": 0})
     assert excinfo.value.kind == "unknown"
     assert seen == ["unknown"]
 
@@ -226,26 +206,34 @@ def test_the_context_never_stops_the_run(ctx) -> None:
         states=[StopKeysIdle()],
         perpetual=True,
         max_acts_per_state=None,
+        poll=0,
+        max_cycles=3,
     )
     with pytest.raises(Anomaly) as excinfo:
-        machine.run(FakePage("idle"), ctx, poll=0, max_cycles=3)
+        machine.run(FakePage("idle"), ctx)
     assert excinfo.value.kind == "max_cycles"
 
 
 def test_defaults_unchanged() -> None:
-    machine = Machine("plain", states=[Only()])
+    machine = Machine("plain", states=[Only()], poll=0)
     assert machine.perpetual is False
     assert machine.max_acts_per_state == 20
     assert machine.states["only"].timeout == 120.0
-    assert machine.run(FakePage("x"), ctx=None, poll=0) == Finished("only")
+    assert machine.run(FakePage("x"), ctx=None) == Finished("only")
 
 
 def test_final_state_still_ends_a_perpetual_run() -> None:
-    machine = Machine("escape", states=[Working(), FinishedState()], perpetual=True)
-    result = machine.run(FakePage("working"), ctx=None, poll=0, max_cycles=None)
+    machine = Machine(
+        "escape",
+        states=[Working(), FinishedState()],
+        perpetual=True,
+        poll=0,
+        max_cycles=None,
+    )
+    result = machine.run(FakePage("working"), ctx=None)
     assert result == Finished("finished")
 
 
 def test_invalid_max_cycles_raises() -> None:
     with pytest.raises(ValueError, match="max_cycles"):
-        resting_machine().run(FakePage("idle"), {"acts": 0}, poll=0, max_cycles=0)
+        resting_machine(max_cycles=0)

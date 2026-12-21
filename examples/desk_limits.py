@@ -32,16 +32,11 @@ def main() -> None:
     from expect_observe_dashboard import DashboardReporter
 
     desk = Desk()
-    machine = build_desk()
+    machine = build_desk(desk)
     reporter = DashboardReporter(machine)
     machine.on_handoff(lambda paused: resolve_review(desk, paused))
     machine.on_unknown(lambda episode: None)
-    result = machine.run(
-        desk,
-        ctx={"review": None},
-        poll=0,
-        sleep=desk.sleep,
-    )
+    result = machine.run(desk, ctx={"review": None})
     reporter.close()
     print(result.state)
 
@@ -51,11 +46,7 @@ def main() -> None:
     unknown_reporter = DashboardReporter(unknown_machine)
     try:
         unknown_machine.on_unknown(lambda episode: None)
-        unknown_machine.run(
-            blank,
-            ctx={},
-            poll=0,
-        )
+        unknown_machine.run(blank, ctx={})
     except Anomaly as anomaly:
         print(anomaly.kind)
     unknown_reporter.close()
@@ -64,17 +55,13 @@ def main() -> None:
     tie_machine = build_ambiguous_stop()
     tie_reporter = DashboardReporter(tie_machine)
     try:
-        tie_machine.run(
-            tie,
-            ctx={},
-            poll=0,
-        )
+        tie_machine.run(tie, ctx={})
     except Anomaly as anomaly:
         print(anomaly.kind)
     tie_reporter.close()
 
 
-def build_desk() -> Machine:
+def build_desk(desk: Desk) -> Machine:
     """Build the packing desk: overlaps, grace, priority, handoff."""
     return Machine(
         "desk",
@@ -94,6 +81,8 @@ def build_desk() -> Machine:
         ],
         unknown_grace_cycles=3,
         near_miss_max_missing=2,
+        poll=0,
+        sleep=desk.sleep,
     )
 
 
@@ -105,6 +94,7 @@ def build_unknown_stop() -> Machine:
         perpetual=True,
         unknown_grace_cycles=1,
         near_miss_max_missing=2,
+        poll=0,
     )
 
 
@@ -114,6 +104,7 @@ def build_ambiguous_stop() -> Machine:
         "desk_ambiguous",
         states=[LeftMark(), RightMark()],
         perpetual=True,
+        poll=0,
     )
 
 

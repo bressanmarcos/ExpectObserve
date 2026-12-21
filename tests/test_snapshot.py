@@ -44,6 +44,7 @@ def make_machine() -> Machine:
         states=[Form(), Sent()],
         mode="strict",
         near_miss_max_missing=2,
+        poll=0,
     )
 
 
@@ -114,7 +115,7 @@ def test_async_machine_snapshot_is_the_same_value() -> None:
         name = "ready"
         final = True
 
-    snapshot = AsyncMachine("demo", states=[Loading(), Ready()]).snapshot()
+    snapshot = AsyncMachine("demo", states=[Loading(), Ready()], poll=0).snapshot()
     assert [state.name for state in snapshot.states] == ["loading", "ready"]
     assert snapshot.transitions == (
         TransitionSnapshot(source="loading", target="ready", label=""),

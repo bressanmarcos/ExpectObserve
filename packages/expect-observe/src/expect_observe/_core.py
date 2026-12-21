@@ -9,7 +9,6 @@ from expect_observe import _diagrams
 from expect_observe._store import Store
 from expect_observe._validation import (
     validate_machine_args,
-    validate_run_args,
     validate_states,
 )
 from expect_observe.errors import Anomaly, MachineAlreadyRan
@@ -158,6 +157,7 @@ class Core:
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
+        max_cycles: int | None = 1000,
     ) -> None:
         """Create the core, validating the definition as machines do."""
         validate_machine_args(
@@ -176,6 +176,7 @@ class Core:
         self.unknown_grace_cycles = unknown_grace_cycles
         self.reobserve_before_act = reobserve_before_act
         self.near_miss_max_missing = near_miss_max_missing
+        self.max_cycles = max_cycles
         self._state_type = state_type
         self.states = validate_states(list(states), state_type, perpetual, name)
         self.evidence: ObservedEvidence = {}
@@ -183,6 +184,7 @@ class Core:
         self._unknown_episodes: list[UnknownState] = []
         self._expected_edges: set[tuple[StateName, StateName]] = set()
         self._ran = False
+        self._cycles = 0
         self._stepping: RunState | None = None
         self._paused_handoff: StateName | None = None
         self._ended_reason = ""
@@ -236,15 +238,12 @@ class Core:
             self.name,
         )
 
-    def begin(self, poll: float, max_cycles: int | None) -> RunState:
+    def begin(self) -> RunState:
         """Start the execution, or continue it, and return its bookkeeping.
 
         An unspent execution starts. One stopped between steps
         continues on the bookkeeping it stopped with, and one paused
         at a handoff on fresh bookkeeping. One that ended refuses.
-        The arguments are validated before any state changes, so a
-        rejected argument leaves the execution unspent, a pause
-        intact, and a step where it stopped.
         """
         if self._ran and self._stepping is None and self._paused_handoff is None:
             raise MachineAlreadyRan(
@@ -252,7 +251,6 @@ class Core:
                 "Build a fresh machine for another execution, for example "
                 "by calling your builder function again"
             )
-        validate_run_args(poll, max_cycles)
         self.validate()
         if self._stepping is not None:
             run, self._stepping = self._stepping, None
@@ -262,6 +260,17 @@ class Core:
             return RunState(last=paused)
         self._ran = True
         return RunState()
+
+    def start_cycle(self, run: RunState) -> None:
+        """Count one more cycle, raising ``max_cycles`` past the cap.
+
+        The cap bounds the whole execution: every stretch around a
+        handoff pause and every step count toward it.
+        """
+        if self.max_cycles is not None and self._cycles >= self.max_cycles:
+            raise Anomaly("max_cycles", str(self.max_cycles))
+        self._cycles += 1
+        run.cycles += 1
 
     def hold(self, run: RunState, turn: Turn) -> None:
         """Stop the execution between steps, ``turn`` waiting to finish."""
