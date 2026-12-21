@@ -43,7 +43,7 @@ class RunSettings:
 
     The sync machine fills it with a plain ``sleep`` for
     :func:`run_cycles`, and the async one with an awaitable one for
-    :func:`run_cycles_async`. ``step`` is set by ``one_step()``, which
+    :func:`run_cycles_async`. ``stepping`` is set by ``step()``, which
     stops once a state is confirmed for its action, and without
     ``only_valid_states`` at every observation.
     """
@@ -51,7 +51,7 @@ class RunSettings:
     poll: float
     sleep: Callable[[float], Any]
     should_stop: Callable[[], bool] | None
-    step: bool = False
+    stepping: bool = False
     only_valid_states: bool = True
 
 
@@ -340,7 +340,7 @@ def _stops(settings: RunSettings, turn: Turn) -> bool:
     """
     decision = turn.decision
     confirmed = decision.anomaly is None and decision.unknown is None
-    return settings.step and (confirmed or not settings.only_valid_states)
+    return settings.stepping and (confirmed or not settings.only_valid_states)
 
 
 def matched_states(

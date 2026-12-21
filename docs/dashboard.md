@@ -30,7 +30,7 @@ page works offline and loads nothing from a CDN.
 ## Watch a machine
 
 Start the dashboard, then build the machine with `dashboard`. Every
-`run()` and `one_step()` of that machine reports to it. A run never
+`run()` and `step()` of that machine reports to it. A run never
 starts a dashboard. It reports to one that is already running:
 
 ```bash

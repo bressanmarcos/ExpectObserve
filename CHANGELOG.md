@@ -19,7 +19,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   now caps the whole execution: cycles before a handoff pause,
   after it, and across steps all count toward the same budget.
 
-- `machine.one_step(world, ctx)`, on `Machine` and `AsyncMachine`,
+- `machine.step(world, ctx)`, on `Machine` and `AsyncMachine`,
   runs the execution step by step for debugging: each call
   finishes what the previous one left, then observes until a
   state is confirmed and stops right before its `act()`. It

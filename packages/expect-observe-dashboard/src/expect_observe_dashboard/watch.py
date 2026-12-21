@@ -1,4 +1,4 @@
-"""Watch a machine run: what ``dashboard`` on ``run()`` and ``one_step()`` uses.
+"""Watch a machine run: what ``dashboard`` on ``run()`` and ``step()`` uses.
 
 The core imports this module only when a call passes ``dashboard``,
 so a run that leaves the argument off never loads this package. The

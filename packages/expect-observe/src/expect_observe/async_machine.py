@@ -269,7 +269,7 @@ class AsyncMachine(MachineBase):
 
         The async twin of :meth:`Machine.run`, with the same execution
         semantics: one execution per machine, continued by a later
-        call past a handoff pause or after :meth:`one_step`, a call
+        call past a handoff pause or after :meth:`step`, a call
         after it ended raises :class:`MachineAlreadyRan`, and
         perpetual mode rests until stopped. Only the loop differs:
         evidence, actions, the subscribers, and sleeping are awaited.
@@ -294,15 +294,15 @@ class AsyncMachine(MachineBase):
             ValueError: As in :meth:`Machine.run`.
         """
         result = await self._execute(world, ctx)
-        assert result is not None  # only one_step() stops between steps
+        assert result is not None  # only step() stops between steps
         return result
 
-    async def one_step(
+    async def step(
         self, world: Any, ctx: Any, only_valid_states: bool = True
     ) -> RunResult | None:
         """Run the execution one step: up to the next action, not into it.
 
-        The async twin of :meth:`Machine.one_step`: each call finishes
+        The async twin of :meth:`Machine.step`: each call finishes
         what the previous one left, then observes until a state is
         confirmed and stops right before its ``act()``, or after
         every observation with ``only_valid_states=False``.
@@ -310,7 +310,7 @@ class AsyncMachine(MachineBase):
         Args:
             world: The observed object, as in :meth:`run`.
             ctx: Context shared with detectors and actions.
-            only_valid_states: As in :meth:`Machine.one_step`.
+            only_valid_states: As in :meth:`Machine.step`.
 
         Returns:
             ``None`` when the call stopped between steps, or
@@ -326,14 +326,14 @@ class AsyncMachine(MachineBase):
             ValueError: As in :meth:`Machine.run`.
         """
         return await self._execute(
-            world, ctx, step=True, only_valid_states=only_valid_states
+            world, ctx, stepping=True, only_valid_states=only_valid_states
         )
 
     async def _execute(
         self,
         world: Any,
         ctx: Any,
-        step: bool = False,
+        stepping: bool = False,
         only_valid_states: bool = True,
     ) -> RunResult | None:
         """Async twin of :meth:`Machine._execute`."""
@@ -351,7 +351,7 @@ class AsyncMachine(MachineBase):
             poll=self._poll,
             sleep=self._sleep,
             should_stop=self._should_stop,
-            step=step,
+            stepping=stepping,
             only_valid_states=only_valid_states,
         )
         async with watching:

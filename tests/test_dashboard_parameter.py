@@ -268,7 +268,7 @@ def test_steps_report_as_one_execution() -> None:
         )
         world = {"screen": "start"}
         ctx = {"code": "000000"}
-        while machine.one_step(world, ctx) is None:
+        while machine.step(world, ctx) is None:
             pass
         runs = get_json(f"{server.url}/api/runs")["runs"]
         assert [run["run_id"] for run in runs] == [machine.run_id]

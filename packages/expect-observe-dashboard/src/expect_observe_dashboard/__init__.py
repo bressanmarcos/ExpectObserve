@@ -1,7 +1,7 @@
 """Watch ExpectObserve machines run, from a local web page.
 
 The core library stays dependency-free. It imports this package
-only when ``run()`` or ``one_step()`` is called with ``dashboard``
+only when ``run()`` or ``step()`` is called with ``dashboard``
 set. A reporter takes the machine, reads its declared shape from
 ``machine.snapshot()``, and subscribes to its ``on_observe`` and
 ``on_cycle``: each observation is enqueued as soon as the state is
@@ -13,7 +13,7 @@ and serves one page: execution list, graph with the latest observed
 state lit, and the current state with its evidence.
 
 The usual way is the ``dashboard`` argument of ``run()`` and
-``one_step()``, which reports to a server that is already running:
+``step()``, which reports to a server that is already running:
 ``dashboard=True`` to the default local URL, or a URL to another.
 A run never starts a server. The reporter below is the same wiring
 when the caller wants to own the queue.

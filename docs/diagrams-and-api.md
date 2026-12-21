@@ -66,15 +66,15 @@ each `transitions` value labels its edge.
 | Signature | Purpose |
 | --- | --- |
 | `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Build and validate. `poll` is the pause between observations, `max_cycles` caps the whole execution across calls, `should_stop` is checked before each `act()`, `sleep` performs the pause. `dashboard=True` reports every call to the dashboard already running on the local default URL; a URL names another one. |
-| `machine.run(world, ctx)` | Run the execution: start it, or continue it past a handoff pause or after `one_step()`. Returns `Finished` or `Paused`. |
-| `machine.one_step(world, ctx, only_valid_states=True)` | Run the execution one step: finish what the last call left, then stop right before the next `act()`. Returns `None` between steps, or `Finished` or `Paused`. `only_valid_states=False` also stops at unknown observations and before an anomaly raises. |
+| `machine.run(world, ctx)` | Run the execution: start it, or continue it past a handoff pause or after `step()`. Returns `Finished` or `Paused`. |
+| `machine.step(world, ctx, only_valid_states=True)` | Run the execution one step: finish what the last call left, then stop right before the next `act()`. Returns `None` between steps, or `Finished` or `Paused`. `only_valid_states=False` also stops at unknown observations and before an anomaly raises. |
 | `machine.on_observe(callback, suppress=True)`, `on_cycle`, `on_unknown`, `on_anomaly`, `on_handoff` | Subscribe a callback to that event; returns the function that unsubscribes it. Subscribers stay across calls. With `suppress=False`, a raising subscriber stops the run with `CallbackFailed` after the others ran. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.matched(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
 | `machine.snapshot()` | Declared shape as frozen serializable data: `MachineSnapshot` with states, declared transitions and labels, mode, perpetual flag, and near-miss sensitivity. No state instance travels with it. |
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
-| `AsyncMachine(...)`, `await machine.run(...)`, `await machine.one_step(...)` | The async twin, built from `AsyncState` instances. |
+| `AsyncMachine(...)`, `await machine.run(...)`, `await machine.step(...)` | The async twin, built from `AsyncState` instances. |
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
@@ -121,7 +121,7 @@ every later call of the execution. `Mode` is `"lenient"` or
   `suppress=False` raised; its `__cause__` is an `ExceptionGroup`
   of their exceptions.
 - `NoActiveRun`: `get_runtime()` called outside a run.
-- `MachineAlreadyRan`: `run()` or `one_step()` after the execution
+- `MachineAlreadyRan`: `run()` or `step()` after the execution
   ended.
 - `DashboardNotInstalled`: `dashboard` was set and the extra is
   not installed. The run does not start. Install with

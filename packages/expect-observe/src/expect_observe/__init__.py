@@ -102,7 +102,7 @@ alike. What to do with it, such as writing a journal, belongs to
 the caller; the library opens no file, and without a subscriber
 nothing is timed or built.
 
-``dashboard=True`` on ``run()`` or ``one_step()`` reports the execution
+``dashboard=True`` on ``run()`` or ``step()`` reports the execution
 to a dashboard already running on the default local URL, started
 with ``python -m expect_observe_dashboard``. A run never starts
 one. A URL names another dashboard. The dashboard is a

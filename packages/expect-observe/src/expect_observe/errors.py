@@ -59,7 +59,7 @@ class MachineAlreadyRan(RuntimeError):
     into it. Build a fresh machine for another execution, typically by
     calling the builder function that assembled this one again. An
     execution paused at a handoff, or stopped between steps by
-    ``one_step()``, has not ended: ``run()`` and ``one_step()``
+    ``step()``, has not ended: ``run()`` and ``step()``
     continue it. Observed transitions learned by earlier executions
     survive recreation through the ``store`` file, when one is
     configured.
@@ -80,7 +80,7 @@ class NoActiveRun(RuntimeError):
 class DashboardNotInstalled(RuntimeError):
     """The dashboard extra is not installed, so the run did not start.
 
-    ``dashboard`` on ``run()`` or ``one_step()`` needs the separate
+    ``dashboard`` on ``run()`` or ``step()`` needs the separate
     ``expect-observe-dashboard`` distribution. The core install does
     not include it. Install the extra, then run again.
     """
@@ -99,7 +99,7 @@ class DashboardNotInstalled(RuntimeError):
 class DashboardUnreachable(RuntimeError):
     """No dashboard answered at the ``dashboard`` target, so the run did not start.
 
-    ``run()`` and ``one_step()`` never start a dashboard. They check
+    ``run()`` and ``step()`` never start a dashboard. They check
     that one is running before the machine moves, and refuse when
     nothing answers or the answer is not a dashboard. Start one with
     ``python -m expect_observe_dashboard``, or pass the URL of one
