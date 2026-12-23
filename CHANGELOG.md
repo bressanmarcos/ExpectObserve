@@ -56,6 +56,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `run()`, `step()`, `observe()`, or `matched()` called with the
   wrong world or context.
 
+- Breaking: `machine.validate()` is gone. Construction validates
+  the definition, and `run()`, `step()`, and `snapshot()` validate
+  it again before using it, so a definition mutated by hand still
+  raises `ValueError` there.
+
 ## [0.7.0]
 
 - Breaking: machines are observable. `run()` and `resume()` no

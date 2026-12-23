@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Generic, Self
+from typing import Any, Generic
 
 import expect_observe._loop as loop
 from expect_observe._core import Core
@@ -203,23 +203,6 @@ class MachineBase:
             else self._dashboard_execution.run_id
         )
 
-    def validate(self) -> Self:
-        """Check the state definitions again, as construction did.
-
-        Construction already validates, so this only matters after
-        mutating ``states`` or a state's class attributes by hand.
-
-        Returns:
-            The machine itself, for chaining.
-
-        Raises:
-            ValueError: If a state definition cannot run as declared,
-                for example a declared transition targeting an
-                unknown state, or a sync state in an async machine.
-        """
-        self._core.validate()
-        return self
-
     def snapshot(self) -> MachineSnapshot:
         """Return the declared shape as frozen serializable data.
 
@@ -242,8 +225,8 @@ class MachineBase:
 
         Raises:
             ValueError: If the definition was mutated into a shape
-                that cannot run as declared, as in
-                :meth:`validate`.
+                that cannot run as declared, as construction would
+                have refused.
         """
         return self._core.snapshot()
 
