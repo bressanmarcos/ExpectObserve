@@ -5,14 +5,14 @@ from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Self
+from typing import Any, Generic, Self
 
 import expect_observe._loop as loop
 from expect_observe._core import Core
 from expect_observe._events import Events
 from expect_observe._validation import validate_settings
 from expect_observe.errors import Anomaly, DashboardNotInstalled
-from expect_observe.state import State, StateDefinition
+from expect_observe.state import C, State, StateDefinition, W
 from expect_observe.types import (
     Cycle,
     MachineSnapshot,
@@ -298,7 +298,7 @@ class MachineBase:
         return self._core.to_svg()
 
 
-class Machine(MachineBase):
+class Machine(MachineBase, Generic[W, C]):
     """A synchronous state machine following the observed state.
 
     Build it from :class:`State` instances, typically in a builder
@@ -317,7 +317,7 @@ class Machine(MachineBase):
     def __init__(
         self,
         name: str,
-        states: Iterable[State],
+        states: Iterable[State[W, C]],
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
@@ -459,10 +459,10 @@ class Machine(MachineBase):
 
     def observe(
         self,
-        world: Any,
+        world: W,
         last: StateName | None = None,
         expected: StateName | Iterable[StateName] | None = None,
-        ctx: Any = None,
+        ctx: C | None = None,
     ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
@@ -490,7 +490,7 @@ class Machine(MachineBase):
         """
         return self._core.decide(self.matched(world, ctx), last, expected)
 
-    def matched(self, world: Any, ctx: Any = None) -> list[StateName]:
+    def matched(self, world: W, ctx: C | None = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         A state whose ``detect()`` raises is treated as not matching.
@@ -628,7 +628,7 @@ class Machine(MachineBase):
         """
         return self._events.handoff.add(callback, suppress)
 
-    def run(self, world: Any, ctx: Any) -> RunResult:
+    def run(self, world: W, ctx: C) -> RunResult:
         """Run cycles until a final state, a handoff, a stop, or an anomaly.
 
         A machine carries one execution. The first call starts it,
@@ -724,7 +724,7 @@ class Machine(MachineBase):
         return result
 
     def step(
-        self, world: Any, ctx: Any, only_valid_states: bool = True
+        self, world: W, ctx: C, only_valid_states: bool = True
     ) -> RunResult | None:
         """Run the execution one step: up to the next action, not into it.
 
@@ -783,8 +783,8 @@ class Machine(MachineBase):
 
     def _execute(
         self,
-        world: Any,
-        ctx: Any,
+        world: W,
+        ctx: C,
         stepping: bool = False,
         only_valid_states: bool = True,
     ) -> RunResult | None:

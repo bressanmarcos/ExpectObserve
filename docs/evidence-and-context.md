@@ -98,7 +98,9 @@ Two things to notice:
 - `detect(page, ctx=None)` also reads the context. The page alone
   cannot prove this send landed. The count against the baseline can.
 - A typed dataclass as `ctx` keeps the fields honest. A dict works
-  for examples.
+  for examples. Parametrize the states, `State[Page, Ctx]`, and the
+  machine built from them is a `Machine[Page, Ctx]`: a type checker
+  then rejects `run()` with the wrong world or context.
 
 ## Dependencies through self
 

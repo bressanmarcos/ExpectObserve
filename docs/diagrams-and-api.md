@@ -75,6 +75,11 @@ each `transitions` value labels its edge.
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
 | `AsyncMachine(...)`, `await machine.run(...)`, `await machine.step(...)` | The async twin, built from `AsyncState` instances. |
 
+`Machine[W, C]` and `AsyncMachine[W, C]` are generic over the world
+and context types, inferred from states declared as `State[W, C]` or
+`AsyncState[W, C]`; `run`, `step`, `observe`, and `matched` take
+those types. Unparametrized states leave both open.
+
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
 `near_miss_max_missing`, `poll`, `max_cycles`, `should_stop`,

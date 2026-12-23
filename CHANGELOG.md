@@ -50,6 +50,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   return `Expect` with it. See [Pause for a human](docs/handoff.md),
   which also covers pausing on a program decision.
 
+- `Machine[W, C]` and `AsyncMachine[W, C]` are generic over the
+  world and context types, inferred from states declared as
+  `State[W, C]` or `AsyncState[W, C]`, so a type checker rejects
+  `run()`, `step()`, `observe()`, or `matched()` called with the
+  wrong world or context.
+
 ## [0.7.0]
 
 - Breaking: machines are observable. `run()` and `resume()` no

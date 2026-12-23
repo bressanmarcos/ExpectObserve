@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Generic
 
 from expect_observe._loop import (
     RunSettings,
@@ -13,7 +13,7 @@ from expect_observe._loop import (
 )
 from expect_observe.errors import Anomaly
 from expect_observe.machine import MachineBase, import_dashboard
-from expect_observe.state import AsyncState
+from expect_observe.state import AsyncState, C, W
 from expect_observe.types import (
     Cycle,
     Mode,
@@ -25,7 +25,7 @@ from expect_observe.types import (
 )
 
 
-class AsyncMachine(MachineBase):
+class AsyncMachine(MachineBase, Generic[W, C]):
     """An asynchronous state machine following the observed state.
 
     The async twin of :class:`Machine`, for worlds whose API is
@@ -47,7 +47,7 @@ class AsyncMachine(MachineBase):
     def __init__(
         self,
         name: str,
-        states: Iterable[AsyncState],
+        states: Iterable[AsyncState[W, C]],
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
@@ -123,10 +123,10 @@ class AsyncMachine(MachineBase):
 
     async def observe(
         self,
-        world: Any,
+        world: W,
         last: StateName | None = None,
         expected: StateName | Iterable[StateName] | None = None,
-        ctx: Any = None,
+        ctx: C | None = None,
     ) -> StateName:
         """Return the observed state, applying the uniqueness guard.
 
@@ -150,7 +150,7 @@ class AsyncMachine(MachineBase):
         """
         return self._core.decide(await self.matched(world, ctx), last, expected)
 
-    async def matched(self, world: Any, ctx: Any = None) -> list[StateName]:
+    async def matched(self, world: W, ctx: C | None = None) -> list[StateName]:
         """Return every state whose ``detect()`` matches the world.
 
         Detectors are awaited sequentially, in declaration order, so
@@ -264,7 +264,7 @@ class AsyncMachine(MachineBase):
         """
         return self._events.handoff.add(callback, suppress)
 
-    async def run(self, world: Any, ctx: Any) -> RunResult:
+    async def run(self, world: W, ctx: C) -> RunResult:
         """Run cycles until a final state, a handoff, a stop, or an anomaly.
 
         The async twin of :meth:`Machine.run`, with the same execution
@@ -298,7 +298,7 @@ class AsyncMachine(MachineBase):
         return result
 
     async def step(
-        self, world: Any, ctx: Any, only_valid_states: bool = True
+        self, world: W, ctx: C, only_valid_states: bool = True
     ) -> RunResult | None:
         """Run the execution one step: up to the next action, not into it.
 
@@ -331,8 +331,8 @@ class AsyncMachine(MachineBase):
 
     async def _execute(
         self,
-        world: Any,
-        ctx: Any,
+        world: W,
+        ctx: C,
         stepping: bool = False,
         only_valid_states: bool = True,
     ) -> RunResult | None:
