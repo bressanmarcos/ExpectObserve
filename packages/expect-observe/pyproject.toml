@@ -1,6 +1,6 @@
 [project]
 name = "expect-observe"
-version = "0.7.0"
+version = "0.8.0"
 description = "A framework for state-machine programming."
 dynamic = ["readme"]
 requires-python = ">=3.11"
@@ -28,7 +28,7 @@ dependencies = []
 # page files or vendored graph library. The extra is a real
 # dependency on it, pinned to the same minor because versions move
 # together.
-dashboard = ["expect-observe-dashboard>=0.7,<0.8"]
+dashboard = ["expect-observe-dashboard>=0.8,<0.9"]
 
 [project.urls]
 Homepage = "https://github.com/bressanmarcos/ExpectObserve"

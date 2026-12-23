@@ -1,6 +1,6 @@
 [project]
 name = "expect-observe-dashboard"
-version = "0.7.0"
+version = "0.8.0"
 description = "Watch ExpectObserve machines run, from a local web page."
 dynamic = ["readme"]
 requires-python = ">=3.11"
@@ -24,7 +24,7 @@ classifiers = [
 # all core surface; versions move together, so the pin stays in one
 # minor. The dependency installs the core distribution. It does not
 # vendor core files into this package.
-dependencies = ["expect-observe>=0.7,<0.8"]
+dependencies = ["expect-observe>=0.8,<0.9"]
 
 [project.urls]
 Homepage = "https://github.com/bressanmarcos/ExpectObserve"

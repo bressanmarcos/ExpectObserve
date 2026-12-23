@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0]
+
 - Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`
   starts the execution, and calling it again continues it past a
   handoff pause, with the same fresh budgets, clocks, and cycle
