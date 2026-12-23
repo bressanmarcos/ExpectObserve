@@ -69,7 +69,10 @@ jobs:
         run: |
           force=()
           if [ "$BUMP" != computed ]; then force=("--$BUMP"); fi
-          "$RUNNER_TEMP/psr/bin/semantic-release" version \
+          # With --no-tag, semantic-release 10.7.0 never sets commit_sha
+          # and then fails writing its outputs to GITHUB_OUTPUT. None of
+          # them is used here.
+          env -u GITHUB_OUTPUT "$RUNNER_TEMP/psr/bin/semantic-release" version \
             --no-push --no-tag --no-changelog --no-vcs-release "${force[@]}"
           test "$(git log -1 --format=%s)" = "chore: release ${{ steps.version.outputs.version }}"
       - name: Tag and push
