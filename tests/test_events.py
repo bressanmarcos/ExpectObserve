@@ -12,7 +12,6 @@ from expect_observe import (
     AsyncState,
     CallbackFailed,
     Cycle,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -46,15 +45,20 @@ class Sent(State):
 class Gate(State):
     name = "gate"
     handoff = True
-    need = "approval"
+    transitions = {"approved": ""}
+
+    def detect(self, world, ctx):
+        return world["stage"] == "gate" and not ctx.get("approved")
+
+
+class Approved(State):
+    name = "approved"
     transitions = {"sent": ""}
 
-    def detect(self, world):
-        return world["stage"] == "gate"
+    def detect(self, world, ctx):
+        return world["stage"] == "gate" and bool(ctx.get("approved"))
 
     def act(self, world, ctx):
-        if not ctx.get("approved"):
-            return Done()
         world["stage"] = "sent"
         return Expect("sent")
 
@@ -145,7 +149,7 @@ def test_unsubscribe_removes_only_that_registration() -> None:
     def note(cycle: Cycle) -> None:
         seen.append(cycle.cycle)
 
-    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
+    machine = Machine("demo", states=[Gate(), Approved(), Sent()], poll=0)
     stop = machine.on_cycle(note)
     machine.on_cycle(note)
     world = {"stage": "gate"}
@@ -167,7 +171,7 @@ def test_any_handoff_subscriber_returning_true_resolves_the_pause() -> None:
         ctx["approved"] = True
         return True
 
-    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
+    machine = Machine("demo", states=[Gate(), Approved(), Sent()], poll=0)
     machine.on_handoff(lambda paused: False)
     machine.on_handoff(approve)
     assert machine.run({"stage": "gate"}, ctx) == Finished("sent")
@@ -177,9 +181,9 @@ def test_a_suppressed_handoff_failure_leaves_the_execution_paused() -> None:
     def broken(_paused: Paused) -> bool:
         raise RuntimeError("chat down")
 
-    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
+    machine = Machine("demo", states=[Gate(), Approved(), Sent()], poll=0)
     machine.on_handoff(broken)
-    assert machine.run({"stage": "gate"}, {}) == Paused("gate", "approval")
+    assert machine.run({"stage": "gate"}, {}) == Paused("gate")
 
 
 def test_anomaly_and_unknown_subscribers_see_the_episode(caplog) -> None:

@@ -1,5 +1,6 @@
 """Documentation tests: README and docs code blocks and examples must run."""
 
+import builtins
 import re
 import subprocess
 import sys
@@ -31,14 +32,36 @@ def python_blocks(markdown: str) -> list[str]:
     return re.findall(r"```python\n(.*?)```", markdown, flags=re.DOTALL)
 
 
+PRINT_COMMENT = re.compile(r"^print\(.*\)  # (?P<output>.+)$")
+
+
+def run_block(block: str, page: Path) -> dict[int, str]:
+    """Run a block and return the last output printed on each line."""
+    printed: dict[int, str] = {}
+
+    def recording_print(*args: object) -> None:
+        sink = StringIO()
+        builtins.print(*args, file=sink, end="")
+        printed[sys._getframe(1).f_lineno] = sink.getvalue()
+        builtins.print(*args)
+
+    namespace: dict[str, object] = {"__name__": "__main__", "print": recording_print}
+    with redirect_stdout(StringIO()):
+        exec(compile(block, str(page), "exec"), namespace)
+    return printed
+
+
 @pytest.mark.parametrize("page", [README, *DOCS], ids=lambda path: path.name)
 def test_doc_python_blocks_run(page: Path) -> None:
+    """Every block runs, and a top-level ``print(...)  # x`` prints x."""
     blocks = python_blocks(page.read_text(encoding="utf-8"))
     assert blocks, page
     for block in blocks:
-        namespace: dict[str, object] = {"__name__": "__main__"}
-        with redirect_stdout(StringIO()):
-            exec(compile(block, str(page), "exec"), namespace)
+        printed = run_block(block, page)
+        for number, line in enumerate(block.splitlines(), start=1):
+            match = PRINT_COMMENT.match(line)
+            if match:
+                assert printed.get(number) == match["output"], (page.name, line)
 
 
 def test_readme_quickstart_matches_example() -> None:

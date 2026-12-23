@@ -9,7 +9,6 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -22,28 +21,33 @@ from expect_observe import (
 
 class Start(State):
     name = "start"
-    transitions = {"awaiting": ""}
+    transitions = {"awaiting": "", "entering": ""}
 
     def detect(self, world):
         return world["screen"] == "start"
 
     def act(self, world, ctx):
         world["screen"] = "awaiting"
-        return Expect("awaiting")
+        return Expect("awaiting", "entering")
 
 
 class Awaiting(State):
     name = "awaiting"
-    transitions = {"end": "code accepted"}
+    transitions = {"entering": "code supplied"}
     handoff = True
-    need = "one-time code"
 
-    def detect(self, world):
-        return world["screen"] == "awaiting"
+    def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and not ctx.get("code")
+
+
+class Entering(State):
+    name = "entering"
+    transitions = {"end": "code accepted"}
+
+    def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and bool(ctx.get("code"))
 
     def act(self, world, ctx):
-        if not ctx.get("code"):
-            return Done()
         world["screen"] = "end"
         return Expect("end")
 
@@ -58,28 +62,33 @@ class End(State):
 
 class AsyncStart(AsyncState):
     name = "start"
-    transitions = {"awaiting": ""}
+    transitions = {"awaiting": "", "entering": ""}
 
     async def detect(self, world):
         return world["screen"] == "start"
 
     async def act(self, world, ctx):
         world["screen"] = "awaiting"
-        return Expect("awaiting")
+        return Expect("awaiting", "entering")
 
 
 class AsyncAwaiting(AsyncState):
     name = "awaiting"
-    transitions = {"end": "code accepted"}
+    transitions = {"entering": "code supplied"}
     handoff = True
-    need = "one-time code"
 
-    async def detect(self, world):
-        return world["screen"] == "awaiting"
+    async def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and not ctx.get("code")
+
+
+class AsyncEntering(AsyncState):
+    name = "entering"
+    transitions = {"end": "code accepted"}
+
+    async def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and bool(ctx.get("code"))
 
     async def act(self, world, ctx):
-        if not ctx.get("code"):
-            return Done()
         world["screen"] = "end"
         return Expect("end")
 
@@ -118,9 +127,14 @@ class AsyncIdle(AsyncState):
 
 def build(kind, **kwargs):
     if kind == "sync":
-        return Machine("demo", states=[Start(), Awaiting(), End()], poll=0, **kwargs)
+        return Machine(
+            "demo", states=[Start(), Awaiting(), Entering(), End()], poll=0, **kwargs
+        )
     return AsyncMachine(
-        "demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()], poll=0, **kwargs
+        "demo",
+        states=[AsyncStart(), AsyncAwaiting(), AsyncEntering(), AsyncEnd()],
+        poll=0,
+        **kwargs,
     )
 
 
@@ -137,9 +151,7 @@ def test_handoff_pause_and_continue(kind):
     machine = build(kind)
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert drive(kind, machine, "run", world, ctx) == Paused(
-        "awaiting", "one-time code"
-    )
+    assert drive(kind, machine, "run", world, ctx) == Paused("awaiting")
     ctx["code"] = "000000"
     assert drive(kind, machine, "run", world, ctx) == Finished("end")
     with pytest.raises(MachineAlreadyRan):
@@ -169,7 +181,7 @@ def test_on_handoff_resolves_inline(kind):
     machine.on_handoff(collect)
     result = drive(kind, machine, "run", world, ctx)
     assert result == Finished("end")
-    assert seen == [Paused("awaiting", "one-time code")]
+    assert seen == [Paused("awaiting")]
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
@@ -213,26 +225,34 @@ def test_async_evidence_collection_is_sequential():
     active = 0
     peak = 0
 
-    def make_state(state_name, is_final=False):
-        class Probe(AsyncState):
-            name = state_name
-            final = is_final
-            transitions = {} if is_final else {"end": ""}
+    class Probe(AsyncState):
+        async def detect(self, world):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            order.append(self.name)
+            await asyncio.sleep(0)
+            active -= 1
+            return world["screen"] == self.name
 
-            async def detect(self, world):
-                nonlocal active, peak
-                active += 1
-                peak = max(peak, active)
-                order.append(self.name)
-                await asyncio.sleep(0)
-                active -= 1
-                return world["screen"] == self.name
+    def make_state(state_name, is_final=False):
+        if is_final:
+
+            class FinalProbe(Probe):
+                name = state_name
+                final = True
+
+            return FinalProbe()
+
+        class ActingProbe(Probe):
+            name = state_name
+            transitions = {"end": ""}
 
             async def act(self, world, ctx):
                 world["screen"] = "end"
                 return Expect("end")
 
-        return Probe()
+        return ActingProbe()
 
     machine = AsyncMachine(
         "probe", states=[make_state("start"), make_state("end", is_final=True)], poll=0
@@ -251,7 +271,7 @@ def test_async_sleep_is_injectable():
 
     machine = AsyncMachine(
         "demo",
-        states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()],
+        states=[AsyncStart(), AsyncAwaiting(), AsyncEntering(), AsyncEnd()],
         poll=0.25,
         sleep=fake_sleep,
     )
@@ -263,8 +283,10 @@ def test_async_sleep_is_injectable():
 
 def test_async_diagrams_and_observe_share_the_core():
     machine = AsyncMachine(
-        "demo", states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()], poll=0
+        "demo",
+        states=[AsyncStart(), AsyncAwaiting(), AsyncEntering(), AsyncEnd()],
+        poll=0,
     )
     assert "start --> awaiting" in machine.to_mermaid()
-    assert asyncio.run(machine.observe({"screen": "awaiting"})) == "awaiting"
+    assert asyncio.run(machine.observe({"screen": "awaiting"}, ctx={})) == "awaiting"
     assert asyncio.run(machine.matched({"screen": "end"})) == ["end"]

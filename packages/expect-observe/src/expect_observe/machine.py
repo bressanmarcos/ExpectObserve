@@ -373,9 +373,8 @@ class Machine(MachineBase):
                 one condition; raise it for more context, or pass
                 zero to turn the summary off.
             perpetual: Run without needing a final state. The execution
-
-                ends when the caller stops it, at a final state if one
-                is reached, or on ``Done``. Guards stay as configured:
+                ends when the caller stops it, or at a final state if
+                one is reached. Guards stay as configured:
                 turn each one off explicitly where resting is
                 legitimate, with ``max_acts_per_state=None`` here,
                 ``timeout=None`` on the resting state, and
@@ -430,7 +429,8 @@ class Machine(MachineBase):
             ValueError: If the definition cannot run as declared: an
                 empty machine name, no states, a state that is not a
                 :class:`State` instance, an empty or duplicated state
-                name, a handoff state without ``need``, a transition
+                name, a final or handoff state that defines
+                ``act()``, a state both final and handoff, a transition
                 to an unknown state, a timeout that is not positive
                 or ``None``, no final state outside perpetual mode,
                 an unknown mode, a non-positive act budget, a
@@ -629,7 +629,7 @@ class Machine(MachineBase):
         return self._events.handoff.add(callback, suppress)
 
     def run(self, world: Any, ctx: Any) -> RunResult:
-        """Run cycles until a final state, ``Done``, a stop, or an anomaly.
+        """Run cycles until a final state, a handoff, a stop, or an anomaly.
 
         A machine carries one execution. The first call starts it,
         and the execution is spent the moment it starts, even when it
@@ -657,14 +657,14 @@ class Machine(MachineBase):
         invented name. ``Stay``
         is exact sugar for expecting the current state. ``None``,
         including no return, expects nothing and accepts any
-        destination. ``Done`` ends the execution, except in a
-        ``handoff`` state, where it pauses the execution: the machine
-        declares the pause and the state's ``need``, and the caller
-        decides the channel and the wait. Without an
-        :meth:`on_handoff` subscriber the call returns :class:`Paused`
-        and a later call continues. With one, the subscriber
-        resolves the pause inside this call. The machine knows no
-        channel and no human time.
+        destination. An outcome is an expectation, never a command:
+        only observation ends or pauses the execution. A confirmed
+        ``final`` state ends it. A confirmed ``handoff`` state pauses
+        it before any action, and the caller decides the channel and
+        the wait. Without an :meth:`on_handoff` subscriber the call
+        returns :class:`Paused` and a later call continues. With one,
+        the subscriber resolves the pause inside this call. The
+        machine knows no channel and no human time.
 
         Continuing a pause rediscovers the current state from the
         world instead of assuming the handoff state still holds, and
@@ -699,8 +699,8 @@ class Machine(MachineBase):
 
         Returns:
             :class:`Finished` with the ending state, or
-            :class:`Paused` with the handoff state and its declared
-            need when the execution paused there.
+            :class:`Paused` with the handoff state when the
+            execution paused there.
 
         Raises:
             MachineAlreadyRan: If the execution of this machine ended.
@@ -742,7 +742,7 @@ class Machine(MachineBase):
         the start of the following call.
 
         It is the same execution as :meth:`run`: a confirmed final
-        state, a stop, or ``Done`` end it, a handoff pauses it, and
+        state or a stop ends it, a confirmed handoff pauses it, and
         an anomaly ends it, all as in :meth:`run`. Steps mix with the
         other call: :meth:`run` continues a stepped execution at
         full speed, and either call continues a handoff pause.

@@ -20,10 +20,11 @@ function that assembles a fresh :class:`Machine` on every call::
 
 A machine carries one execution. Once it ended, ``run()`` raises
 :class:`MachineAlreadyRan`: call the builder again for another execution, so
-state instances and their per-execution fields start clean. The one pause
-inside an execution is a handoff: when a ``handoff`` state returns ``Done()``,
-the machine declares a pause and what it needs, and the caller decides
-the channel and the wait. Without an ``on_handoff`` callback the call
+state instances and their per-execution fields start clean. Only
+observation ends or pauses an execution, never an action: observing a
+``final`` state ends it, and observing a ``handoff`` state pauses it,
+both before any ``act()``. A handoff state names what is missing, and
+the caller decides the channel and the wait. Without an ``on_handoff`` callback the call
 returns :class:`Paused` and calling ``run()`` again continues the same
 execution on the same state instances once the human has acted; with one,
 the callback resolves the pause inside the call. An execution that ends
@@ -102,20 +103,19 @@ alike. What to do with it, such as writing a journal, belongs to
 the caller; the library opens no file, and without a subscriber
 nothing is timed or built.
 
-``dashboard=True`` on ``run()`` or ``step()`` reports the execution
-to a dashboard already running on the default local URL, started
-with ``python -m expect_observe_dashboard``. A run never starts
-one. A URL names another dashboard. The dashboard is a
-separate install, ``pip install "expect-observe[dashboard]"``.
-Without the argument, or with ``False``, that package is not
-imported. Several executions may
+A machine built with ``dashboard=True`` reports every call to a
+dashboard already running on the default local URL, started with
+``python -m expect_observe_dashboard``. A run never starts one. A
+URL names another dashboard. The dashboard is a separate install,
+``pip install "expect-observe[dashboard]"``. Without the setting,
+or with ``False``, that package is not imported. Several executions may
 report to the same host. The page separates them by
 ``run_id``.
 
-A machine runs a finite task by default, ending at a final state or
-``Done``. With ``perpetual=True`` it needs no final state: it keeps
-observing and acting, resting in a state with ``Stay`` or ``None`` when there is
-nothing to do, until the caller asks it to stop. That is still a
+A machine runs a finite task by default, ending at a final state.
+With ``perpetual=True`` it needs no final state: it keeps observing
+and acting, resting in a state with ``Stay`` or ``None`` when there
+is nothing to do, until the caller asks it to stop. That is still a
 single run, one long one. The guards that bound a finite run can each
 be turned off explicitly with ``None``.
 """
@@ -135,7 +135,6 @@ from expect_observe.state import AsyncState, State
 from expect_observe.types import (
     Cycle,
     Detection,
-    Done,
     Evidence,
     Expect,
     Finished,
@@ -164,7 +163,6 @@ __all__ = [
     "DashboardNotInstalled",
     "DashboardUnreachable",
     "Detection",
-    "Done",
     "Evidence",
     "Expect",
     "Finished",

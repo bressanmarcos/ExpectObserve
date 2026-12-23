@@ -28,6 +28,28 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   observations and before an anomaly raises. `run()` continues a
   stepped execution, and either call continues a handoff pause.
 
+- Breaking: only observation ends or pauses an execution. `Done`
+  is gone: `act()` returns `Expect`, `Stay`, or `None`, and the
+  default `act()` returns `None`. Observing a `handoff` state now
+  pauses the execution before any action, the way observing a
+  `final` state ends it. A `final` or `handoff` state that defines
+  `act()`, or a state that is both, raises `ValueError` when the
+  machine is built.
+
+- Breaking: `need` is gone, from states and from `Paused`, which
+  is now `Paused(state, unknown_episodes)`. The handoff state's
+  name and `label` say what is missing.
+
+  To migrate a handoff state whose `act()` returned `Done()` while
+  an input was missing, split it in two: the handoff state, whose
+  detector also checks that the input is missing in the context,
+  for example `detect(self, page, ctx)`, and a sibling state that
+  matches once the input is there and acts on it. Continuing the
+  pause observes again and finds the sibling. To end an execution
+  from `act()`, change the world so a final state matches and
+  return `Expect` with it. See [Pause for a human](docs/handoff.md),
+  which also covers pausing on a program decision.
+
 ## [0.7.0]
 
 - Breaking: machines are observable. `run()` and `resume()` no

@@ -55,9 +55,8 @@ each `transitions` value labels its edge.
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
 | `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
-| `final` | `False` | Reaching the state ends the execution. |
-| `handoff` | `False` | `Done()` here pauses instead of ending. |
-| `need` | `""`, required if `handoff` | What the caller must supply. |
+| `final` | `False` | Observing the state ends the execution. No `act()` allowed. |
+| `handoff` | `False` | Observing the state pauses the execution before any action. No `act()` allowed, and not combined with `final`. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
 | `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing priority dispenses with declared edges in strict mode, equal priority does not. |
 
@@ -87,7 +86,7 @@ every later call of the execution. `Mode` is `"lenient"` or
 ## Results and failures
 
 - `Finished(state, unknown_episodes)`: the execution ended.
-- `Paused(state, need, unknown_episodes)`: handoff pause.
+- `Paused(state, unknown_episodes)`: handoff pause.
 - `UnknownState`: one transient unknown episode, declared to the
   `on_unknown` subscribers.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
@@ -138,10 +137,11 @@ every later call of the execution. `Mode` is `"lenient"` or
 - `StateName`: a state's name, a plain alias for `str`.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
   see [Evidence and context](evidence-and-context.md).
-- `Outcome`: what `act()` returns, `Expect`, `Stay`, `Done`, or
-  `None`. `Expect` takes one or more destinations and combines with
-  `|`; `Stay` is sugar for expecting the current state; `None`
-  expects nothing.
+- `Outcome`: what `act()` returns, `Expect`, `Stay`, or `None`.
+  `Expect` takes one or more destinations and combines with `|`;
+  `Stay` is sugar for expecting the current state; `None` expects
+  nothing. No outcome ends or pauses an execution; observing a
+  `final` or `handoff` state does.
 
 ## Limits, honestly
 
@@ -152,8 +152,8 @@ every later call of the execution. `Mode` is `"lenient"` or
   with a threshold as named evidence.
 - One machine, one execution. Recreate through the builder. The store
   carries what earlier executions learned.
-- Handoff declares pause and need. Channel, wait, and approval
-  policy belong to the caller.
+- Handoff declares the pause; its state name and label say what is
+  missing. Channel, wait, and approval policy belong to the caller.
 - Unknown grace tolerates an unmodeled instant and delays real
   failure detection by the same window. Choose the number on purpose.
 - Sync and async states never mix. Pick the loop your world has.

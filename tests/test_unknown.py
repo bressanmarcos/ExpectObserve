@@ -12,7 +12,6 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -153,14 +152,10 @@ def test_paused_carries_episode_summary() -> None:
     class Gate(State):
         name = "gate"
         handoff = True
-        need = "one-time code"
         transitions = {"hub": ""}
 
         def detect(self, world: list[str]) -> bool:
             return world[0] == "gate"
-
-        def act(self, world: list[str], ctx: Any) -> Done:
-            return Done()
 
     world = ["login"]
     login = Login()

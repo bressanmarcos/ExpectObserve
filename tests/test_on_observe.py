@@ -12,7 +12,6 @@ from expect_observe import (
     AsyncState,
     CallbackFailed,
     Cycle,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -225,22 +224,26 @@ def test_resume_reports_observations_with_fresh_numbering() -> None:
     class Gate(State):
         name = "gate"
         handoff = True
-        need = "a code"
+        transitions = {"coded": "code supplied"}
+
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and not ctx.get("code")
+
+    class Coded(State):
+        name = "coded"
         transitions = {"sent": "code accepted"}
 
-        def detect(self, world):
-            return world["stage"] == "gate"
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and bool(ctx.get("code"))
 
         def act(self, world, ctx):
-            if ctx.get("code"):
-                world["stage"] = "sent"
-                return Expect("sent")
-            return Done()
+            world["stage"] = "sent"
+            return Expect("sent")
 
     seen: list[Observation] = []
     world = {"stage": "gate"}
     ctx: dict = {}
-    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
+    machine = Machine("demo", states=[Gate(), Coded(), Sent()], poll=0)
     machine.on_observe(seen.append)
     paused = machine.run(world, ctx)
     assert paused.state == "gate"
@@ -250,7 +253,7 @@ def test_resume_reports_observations_with_fresh_numbering() -> None:
     assert isinstance(result, Finished)
     assert [(o.cycle, o.observed) for o in seen] == [
         (1, "gate"),
-        (1, "gate"),
+        (1, "coded"),
         (2, "sent"),
     ]
 

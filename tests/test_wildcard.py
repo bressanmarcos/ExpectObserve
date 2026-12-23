@@ -22,7 +22,6 @@ def screen_state(
     outcome: Outcome,
     *,
     transitions: dict[str, str] | None = None,
-    final: bool = False,
 ) -> type[State]:
     """Build a state matching its name in the world dict."""
 
@@ -37,13 +36,20 @@ def screen_state(
             return outcome
 
     ScreenState.transitions = transitions or {}
-    ScreenState.final = final
     return ScreenState
 
 
 def final_state(state_name: str) -> type[State]:
     """Build a final state matching its name in the world dict."""
-    return screen_state(state_name, None, final=True)
+
+    class FinalState(State):
+        name = state_name
+        final = True
+
+        def detect(self, world: dict[str, str]) -> bool:
+            return world["screen"] == state_name
+
+    return FinalState
 
 
 def test_popup_returns_to_previous_in_strict_with_wildcard() -> None:

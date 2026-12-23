@@ -265,7 +265,7 @@ class AsyncMachine(MachineBase):
         return self._events.handoff.add(callback, suppress)
 
     async def run(self, world: Any, ctx: Any) -> RunResult:
-        """Run cycles until a final state, ``Done``, a stop, or an anomaly.
+        """Run cycles until a final state, a handoff, a stop, or an anomaly.
 
         The async twin of :meth:`Machine.run`, with the same execution
         semantics: one execution per machine, continued by a later
@@ -282,8 +282,8 @@ class AsyncMachine(MachineBase):
 
         Returns:
             :class:`Finished` with the ending state, or
-            :class:`Paused` with the handoff state and its declared
-            need when the execution paused there.
+            :class:`Paused` with the handoff state when the
+            execution paused there.
 
         Raises:
             MachineAlreadyRan: If the execution of this machine ended.

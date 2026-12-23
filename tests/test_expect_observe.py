@@ -2,7 +2,7 @@
 
 import pytest
 
-from expect_observe import Anomaly, Done, Expect, Finished, Machine, Mode, State
+from expect_observe import Anomaly, Expect, Finished, Machine, Mode, State
 
 
 class FakePage:
@@ -157,7 +157,7 @@ def test_diagram_from_code() -> None:
     assert "<svg" in m.to_svg()
 
 
-def test_base_state_defaults_never_match_and_finish() -> None:
+def test_base_state_defaults_never_match_and_expect_nothing() -> None:
     state = State()
     assert state.detect(FakePage("a")) is False
-    assert isinstance(state.act(FakePage("a"), None), Done)
+    assert state.act(FakePage("a"), None) is None

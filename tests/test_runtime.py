@@ -9,7 +9,6 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
-    Done,
     Expect,
     Machine,
     NoActiveRun,
@@ -248,7 +247,7 @@ def test_reset_after_unknown_anomaly() -> None:
             return False
 
         def act(self, world, ctx):  # pragma: no cover - never observed
-            return Done()
+            return None
 
     class DoneState(State):
         name = "done"

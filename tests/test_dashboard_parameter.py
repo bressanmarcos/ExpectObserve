@@ -20,7 +20,6 @@ from expect_observe import (
     AsyncState,
     CallbackFailed,
     DashboardUnreachable,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -57,28 +56,33 @@ class Sent(State):
 
 class Start(State):
     name = "start"
-    transitions = {"awaiting": ""}
+    transitions = {"awaiting": "", "entering": ""}
 
     def detect(self, world):
         return world["screen"] == "start"
 
     def act(self, world, ctx):
         world["screen"] = "awaiting"
-        return Expect("awaiting")
+        return Expect("awaiting", "entering")
 
 
 class Awaiting(State):
     name = "awaiting"
     handoff = True
-    need = "code"
+    transitions = {"entering": "code supplied"}
+
+    def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and not ctx.get("code")
+
+
+class Entering(State):
+    name = "entering"
     transitions = {"end": "code accepted"}
 
-    def detect(self, world):
-        return world["screen"] == "awaiting"
+    def detect(self, world, ctx):
+        return world["screen"] == "awaiting" and bool(ctx.get("code"))
 
     def act(self, world, ctx):
-        if not ctx.get("code"):
-            return Done()
         world["screen"] = "end"
         return Expect("end")
 
@@ -222,14 +226,14 @@ def test_missing_dashboard_on_resume_keeps_the_pause() -> None:
     port = unused_port()
     machine = Machine(
         "handoff",
-        states=[Start(), Awaiting(), End()],
+        states=[Start(), Awaiting(), Entering(), End()],
         poll=0,
         dashboard=f"http://{DEFAULT_DASHBOARD_HOST}:{port}",
     )
     world = {"screen": "start"}
     ctx = {"code": None}
     with DashboardServer(port=port):
-        assert machine.run(world, ctx) == Paused("awaiting", "code")
+        assert machine.run(world, ctx) == Paused("awaiting")
     ctx["code"] = "000000"
     with pytest.raises(DashboardUnreachable):
         machine.run(world, ctx)
@@ -241,11 +245,14 @@ def test_missing_dashboard_on_resume_keeps_the_pause() -> None:
 def test_resume_reuses_run_id() -> None:
     with DashboardServer(port=0) as server:
         machine = Machine(
-            "handoff", states=[Start(), Awaiting(), End()], poll=0, dashboard=server.url
+            "handoff",
+            states=[Start(), Awaiting(), Entering(), End()],
+            poll=0,
+            dashboard=server.url,
         )
         world = {"screen": "start"}
         ctx = {"code": None}
-        assert machine.run(world, ctx) == Paused("awaiting", "code")
+        assert machine.run(world, ctx) == Paused("awaiting")
         run_id = machine.run_id
         assert run_id
         ctx["code"] = "000000"
@@ -264,7 +271,10 @@ def test_resume_reuses_run_id() -> None:
 def test_steps_report_as_one_execution() -> None:
     with DashboardServer(port=0) as server:
         machine = Machine(
-            "handoff", states=[Start(), Awaiting(), End()], poll=0, dashboard=server.url
+            "handoff",
+            states=[Start(), Awaiting(), Entering(), End()],
+            poll=0,
+            dashboard=server.url,
         )
         world = {"screen": "start"}
         ctx = {"code": "000000"}
@@ -399,27 +409,31 @@ async def _async_cases() -> None:
 
     class AsyncStart(AsyncState):
         name = "start"
-        transitions = {"awaiting": ""}
+        transitions = {"awaiting": "", "entering": ""}
 
         async def detect(self, world):
             return world["screen"] == "start"
 
         async def act(self, world, ctx):
             world["screen"] = "awaiting"
-            return Expect("awaiting")
+            return Expect("awaiting", "entering")
 
     class AsyncAwaiting(AsyncState):
         name = "awaiting"
         handoff = True
-        need = "code"
+        transitions = {"entering": ""}
+
+        async def detect(self, world, ctx):
+            return world["screen"] == "awaiting" and not ctx.get("code")
+
+    class AsyncEntering(AsyncState):
+        name = "entering"
         transitions = {"end": ""}
 
-        async def detect(self, world):
-            return world["screen"] == "awaiting"
+        async def detect(self, world, ctx):
+            return world["screen"] == "awaiting" and bool(ctx.get("code"))
 
         async def act(self, world, ctx):
-            if not ctx.get("code"):
-                return Done()
             world["screen"] = "end"
             return Expect("end")
 
@@ -452,14 +466,14 @@ async def _async_cases() -> None:
 
         handoff = AsyncMachine(
             "handoff",
-            states=[AsyncStart(), AsyncAwaiting(), AsyncEnd()],
+            states=[AsyncStart(), AsyncAwaiting(), AsyncEntering(), AsyncEnd()],
             poll=0,
             dashboard=server.url,
         )
         world = {"screen": "start"}
         ctx = {"code": None}
         paused = await handoff.run(world, ctx)
-        assert paused == Paused("awaiting", "code")
+        assert paused == Paused("awaiting")
         ctx["code"] = "000000"
         finished = await handoff.run(world, ctx)
         assert finished == Finished("end")

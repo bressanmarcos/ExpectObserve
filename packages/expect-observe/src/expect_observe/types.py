@@ -108,24 +108,16 @@ class Stay:
     """
 
 
-@dataclass
-class Done:
-    """Signal that the machine is finished in the current state.
-
-    In a ``handoff`` state this pauses the execution instead of ending it:
-    the machine declares what it needs and the caller decides how
-    and how long to get it.
-    """
-
-
-Outcome = Expect | Stay | Done | None
-"""What ``act()`` returns.
+Outcome = Expect | Stay | None
+"""What ``act()`` returns: an expectation, never a command.
 
 ``Expect`` names acceptable destinations, ``Stay`` is sugar for
-expecting the current state, ``Done`` ends or pauses the execution, and
-``None``, including falling off the end of ``act()`` with no return,
-means nothing is expected: the action was self-contained and the
-next cycle observes without bias, accepting any destination.
+expecting the current state, and ``None``, including falling off
+the end of ``act()`` with no return, means nothing is expected: the
+action was self-contained and the next cycle observes without bias,
+accepting any destination. Only observation ends or pauses an
+execution: a confirmed ``final`` state ends it, a confirmed
+``handoff`` state pauses it.
 """
 
 
@@ -190,9 +182,8 @@ class Finished:
     """The execution ended in ``state``. There is nothing to continue.
 
     Attributes:
-        state: Name of the state the execution ended in: a final state, a
-            state whose ``act()`` returned ``Done()`` outside a
-            handoff, or the observed state when a stop was requested.
+        state: Name of the state the execution ended in: a final
+            state, or the observed state when a stop was requested.
         unknown_episodes: Summary of unknown episodes the execution rode
             through within the grace budget, oldest first.
     """
@@ -205,22 +196,20 @@ class Finished:
 class Paused:
     """The execution paused at a handoff state, waiting on the caller.
 
-    The machine declares the pause and the need; the caller decides
-    the channel and the wait, then continues the same execution by
-    calling ``run()`` again, unless an ``on_handoff`` callback already
-    resolved the pause inside the call.
+    Observing a ``handoff`` state pauses the execution before any
+    action. The state names what is missing, through its name and
+    label; the caller decides the channel and the wait, then
+    continues the same execution by calling ``run()`` again, unless
+    an ``on_handoff`` callback already resolved the pause inside the
+    call.
 
     Attributes:
         state: Name of the handoff state the execution paused in.
-        need: What the state declared it needs from outside the
-            machine, such as a one-time code typed by a human. The
-            machine does not know how the caller obtains it.
         unknown_episodes: Summary of unknown episodes the execution rode
             through within the grace budget, oldest first.
     """
 
     state: StateName
-    need: str
     unknown_episodes: tuple[UnknownState, ...] = ()
 
 
@@ -478,6 +467,4 @@ def outcome_label(outcome: Outcome) -> str:
         return "expect:" + ",".join(outcome.targets)
     if isinstance(outcome, Stay):
         return "stay"
-    if isinstance(outcome, Done):
-        return "done"
     return f"invalid:{type(outcome).__name__}"

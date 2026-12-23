@@ -22,13 +22,11 @@ def outcome_state(
     outcome: Outcome,
     *,
     transitions: dict[str, str] | None = None,
-    final: bool = False,
 ) -> type[State]:
     """Build a state matching its name in the world dict."""
 
     class OutcomeState(State):
         name = state_name
-        final = False
 
         def detect(self, world: dict[str, str]) -> bool:
             return world["screen"] == state_name
@@ -38,13 +36,20 @@ def outcome_state(
             return outcome
 
     OutcomeState.transitions = transitions or {}
-    OutcomeState.final = final
     return OutcomeState
 
 
 def final_state(state_name: str) -> type[State]:
     """Build a final state matching its name in the world dict."""
-    return outcome_state(state_name, None, final=True)
+
+    class FinalState(State):
+        name = state_name
+        final = True
+
+        def detect(self, world: dict[str, str]) -> bool:
+            return world["screen"] == state_name
+
+    return FinalState
 
 
 def run_machine(
@@ -184,7 +189,7 @@ def test_lenient_records_dynamic_and_follows() -> None:
 
 def test_invalid_outcome_is_type_error() -> None:
     """Anything outside the outcome set is a programming error."""
-    with pytest.raises(TypeError, match="Expect, Stay, Done, or None"):
+    with pytest.raises(TypeError, match="Expect, Stay, or None"):
         run_machine(cast("Any", "inbox"), "inbox")
 
 

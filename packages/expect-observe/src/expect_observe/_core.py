@@ -21,7 +21,6 @@ from expect_observe.state import (
 from expect_observe.types import (
     Cycle,
     Detection,
-    Done,
     Evidence,
     Expect,
     Finished,
@@ -600,19 +599,26 @@ class Core:
 
     def pre_act(
         self, current: StateName, should_stop: Callable[[], bool] | None
-    ) -> Finished | None:
-        """Decide stop and final before reobservation and ``act()``.
+    ) -> RunResult | None:
+        """Decide stop, final, and handoff before reobservation and ``act()``.
 
+        A confirmed final state ends the execution and a confirmed
+        handoff state pauses it, both before any action: neither
+        kind of state acts. The pause is returned for the loop to
+        offer its callbacks before recording it with :meth:`pause`.
         Timeout and act budget wait in :meth:`act_guard`, after the
         reobservation: an aborted action consumes no budget, and a
         state the world already left does not time out.
         """
         if should_stop is not None and should_stop():
             return self._finish(current, "the execution was stopped")
-        if self.states[current].final:
+        state = self.states[current]
+        if state.final:
             return self._finish(
                 current, f"the execution ended at final state {current!r}"
             )
+        if state.handoff:
+            return Paused(state=current, unknown_episodes=tuple(self._unknown_episodes))
         return None
 
     def _finish(self, current: StateName, reason: str) -> Finished:
@@ -636,35 +642,18 @@ class Core:
                 "actions without an observed transition",
             )
 
-    def act_decision(
-        self, run: RunState, current: StateName, result: Outcome
-    ) -> RunResult | None:
-        """Decide what an ``act()`` outcome means for the execution.
+    def act_decision(self, run: RunState, current: StateName, result: Outcome) -> None:
+        """Record the expectation an ``act()`` outcome names.
 
-        Returning ``None`` from this method means keep cycling. A
-        :class:`Paused` is a declared handoff pause the loop may
-        still resolve through its callback before recording it with
-        :meth:`pause`. An ``act()`` outcome of ``None`` means nothing
-        is expected. ``Stay`` is exact sugar for expecting the
-        current state.
+        An outcome of ``None`` means nothing is expected. ``Stay`` is
+        exact sugar for expecting the current state. An outcome is
+        never a command: only observation ends or pauses the
+        execution.
         """
-        state = self.states[current]
         if result is None:
             run.expected = None
             run.expected_from = None
-            return None
-        if isinstance(result, Done):
-            if state.handoff:
-                return Paused(
-                    state=current,
-                    need=state.need,
-                    unknown_episodes=tuple(self._unknown_episodes),
-                )
-            return self._finish(
-                current,
-                f"the execution ended with Done in state {current!r}, "
-                "which is not a handoff state",
-            )
+            return
         if isinstance(result, Stay):
             result = Expect(current)
         if isinstance(result, Expect):
@@ -692,10 +681,10 @@ class Core:
             # observed in lenient mode.
             if current in result.targets:
                 self._expected_edges.add((current, current))
-            return None
+            return
         raise TypeError(
             f"act() in state {current!r} returned {result!r}: "
-            "expected Expect, Stay, Done, or None"
+            "expected Expect, Stay, or None"
         )
 
     def pause(self, paused: Paused) -> Paused:

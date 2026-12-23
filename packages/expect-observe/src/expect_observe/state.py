@@ -5,10 +5,10 @@ from __future__ import annotations
 import inspect
 from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
-from expect_observe.types import Detection, Done, Outcome, StateName
-
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from expect_observe.types import Detection, Outcome, StateName
 
 WILDCARD = "*"
 """Transition key permitting every valid destination state."""
@@ -41,17 +41,18 @@ class StateDefinition:
         timeout: Seconds allowed in this state before an anomaly, or
             ``None`` for no time limit, as a resting state in a
             perpetual machine needs.
-        final: Whether reaching this state ends the execution.
-        handoff: Whether this state hands control back to a human.
-            Returning ``Done()`` from a handoff state pauses the execution:
-            the call returns :class:`Paused` unless an ``on_handoff``
-            callback resolves the pause, and ``run()`` continues
-            the same execution later.
-        need: What a handoff state needs from outside the machine,
-            declared in plain words, such as ``"one-time code"``.
-            Required when ``handoff`` is true and carried by
-            :class:`Paused`. The machine declares the need only: the
-            channel and the wait belong to the caller.
+        final: Whether observing this state ends the execution. A
+            final state has no ``act()``: the execution ends before
+            one would run, so defining it is rejected.
+        handoff: Whether observing this state pauses the execution,
+            handing control to the caller: the call returns
+            :class:`Paused` unless an ``on_handoff`` callback
+            resolves the pause, and ``run()`` continues the same
+            execution later, observing again. Like a final state, a
+            handoff state has no ``act()``. Its name and label say
+            what is missing; a Mealy detector, ``detect(world,
+            ctx)``, matches while it is missing, and a sibling state
+            matching once it arrived does the work.
         reobserve_before_act: Whether ``detect()`` runs again right
             before ``act()`` in this state, aborting the action when
             the state no longer matches. ``None`` inherits the
@@ -89,7 +90,6 @@ class StateDefinition:
     timeout: float | None = 120.0
     final: bool = False
     handoff: bool = False
-    need: str = ""
     reobserve_before_act: bool | None = None
     priority: int = 0
 
@@ -148,9 +148,10 @@ class State(StateDefinition, Generic[W, C]):
     def act(self, world: W, ctx: C, /) -> Outcome:
         """Do this state's work and name the expected outcome.
 
-        The default returns ``Done()``: a final state ends the execution
-        before ``act()`` would run, and a handoff state that only
-        waits for a human pauses the execution with no override either.
+        The default does nothing and expects nothing, so a state
+        that only waits for the world to move needs no override.
+        Final and handoff states never act: observing them ends or
+        pauses the execution, so they must not override this.
 
         Args:
             world: The observed object, with whatever API it offers.
@@ -159,12 +160,11 @@ class State(StateDefinition, Generic[W, C]):
 
         Returns:
             ``Expect(...)`` naming acceptable destinations,
-            ``Stay()`` as sugar for expecting this state, ``Done()``
-            to end or pause the execution, or ``None``, including no
-            return at all, when the action is self-contained and
-            nothing is expected.
+            ``Stay()`` as sugar for expecting this state, or
+            ``None``, including no return at all, when the action is
+            self-contained and nothing is expected.
         """
-        return Done()
+        return None
 
 
 class AsyncState(StateDefinition, Generic[W, C]):
@@ -202,8 +202,8 @@ class AsyncState(StateDefinition, Generic[W, C]):
     async def act(self, world: W, ctx: C, /) -> Outcome:
         """Do this state's work and name the expected outcome.
 
-        The contract mirrors :meth:`State.act`. The default returns
-        ``Done()``.
+        The contract mirrors :meth:`State.act`. The default does
+        nothing and expects nothing.
 
         Args:
             world: The observed object, with whatever API it offers.
@@ -211,12 +211,11 @@ class AsyncState(StateDefinition, Generic[W, C]):
 
         Returns:
             ``Expect(...)`` naming acceptable destinations,
-            ``Stay()`` as sugar for expecting this state, ``Done()``
-            to end or pause the execution, or ``None``, including no
-            return at all, when the action is self-contained and
-            nothing is expected.
+            ``Stay()`` as sugar for expecting this state, or
+            ``None``, including no return at all, when the action is
+            self-contained and nothing is expected.
         """
-        return Done()
+        return None
 
 
 def move_allowed(

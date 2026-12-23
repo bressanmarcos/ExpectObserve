@@ -14,7 +14,6 @@ from expect_observe import (
     AsyncState,
     CallbackFailed,
     Cycle,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -392,15 +391,19 @@ def test_handoff_reports_before_callback_and_resume_renumbers() -> None:
     class Gate(State):
         name = "gate"
         handoff = True
-        need = "approval"
+        transitions = {"approved": ""}
+
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and not ctx.get("approved")
+
+    class Approved(State):
+        name = "approved"
         transitions = {"sent": ""}
 
-        def detect(self, world):
-            return world["stage"] == "gate"
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and bool(ctx.get("approved"))
 
         def act(self, world, ctx):
-            if not ctx.get("approved"):
-                return Done()
             world["stage"] = "sent"
             return Expect("sent")
 
@@ -413,17 +416,17 @@ def test_handoff_reports_before_callback_and_resume_renumbers() -> None:
 
     world = {"stage": "gate"}
     ctx: dict[str, Any] = {}
-    machine = Machine("demo", states=[Gate(), Sent()], poll=0)
+    machine = Machine("demo", states=[Gate(), Approved(), Sent()], poll=0)
     machine.on_cycle(on_cycle)
     paused = machine.run(world, ctx)
     assert isinstance(paused, Paused)
-    assert [c.outcome for c in cycles] == ["done"]
+    assert [(c.observed, c.outcome) for c in cycles] == [("gate", None)]
 
     ctx["approved"] = True
     result = machine.run(world, ctx)
     assert isinstance(result, Finished)
     assert [c.cycle for c in cycles] == [1, 1, 2]
-    assert [c.outcome for c in cycles] == ["done", "expect:sent", None]
+    assert [c.outcome for c in cycles] == [None, "expect:sent", None]
     assert events == ["cycle", "cycle", "cycle"]
 
 

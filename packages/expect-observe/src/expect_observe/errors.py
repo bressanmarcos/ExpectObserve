@@ -80,7 +80,7 @@ class NoActiveRun(RuntimeError):
 class DashboardNotInstalled(RuntimeError):
     """The dashboard extra is not installed, so the run did not start.
 
-    ``dashboard`` on ``run()`` or ``step()`` needs the separate
+    A machine built with ``dashboard`` needs the separate
     ``expect-observe-dashboard`` distribution. The core install does
     not include it. Install the extra, then run again.
     """

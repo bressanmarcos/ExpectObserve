@@ -2,8 +2,9 @@
 
 The async twin of the login example, for worlds whose API is async.
 The ``awaiting_code`` handoff is resolved inside the run by an async
-``on_handoff`` callback: the machine declares the pause and its need,
-the caller decides the channel and the wait. All values here are
+``on_handoff`` callback: the machine declares the pause, the caller
+decides the channel and the wait, and the next observation finds
+``entering_code``. All values here are
 placeholders.
 """
 
@@ -12,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from expect_observe import AsyncMachine, AsyncState, Done, Expect, Paused
+from expect_observe import AsyncMachine, AsyncState, Expect, Paused
 
 
 async def main() -> None:
@@ -23,7 +24,7 @@ async def main() -> None:
 
     async def collect_code(paused: Paused) -> bool:
         """Stand in for asking the human through any channel."""
-        print("paused:", paused.state, "needs", paused.need)
+        print("paused:", paused.state)
         ctx["code"] = "000000"
         return True
 
@@ -35,7 +36,9 @@ async def main() -> None:
 def build_machine() -> AsyncMachine:
     """Build the async login machine: form, code prompt, inbox."""
     return AsyncMachine(
-        "async-login", states=[LoginForm(), AwaitingCode(), Inbox()], poll=0
+        "async-login",
+        states=[LoginForm(), AwaitingCode(), EnteringCode(), Inbox()],
+        poll=0,
     )
 
 
@@ -43,7 +46,10 @@ class LoginForm(AsyncState):
     """The username and password fields are on screen."""
 
     name = "login_form"
-    transitions = {"awaiting_code": "credentials accepted"}
+    transitions = {
+        "awaiting_code": "credentials accepted",
+        "entering_code": "credentials accepted",
+    }
 
     async def detect(self, page: FakeAsyncPage) -> bool:
         """Match while the login screen shows."""
@@ -52,25 +58,33 @@ class LoginForm(AsyncState):
     async def act(self, page: FakeAsyncPage, ctx: dict[str, Any]) -> Expect:
         """Submit the credentials and expect the code prompt."""
         await page.submit_credentials()
-        return Expect("awaiting_code")
+        return Expect("awaiting_code", "entering_code")
 
 
 class AwaitingCode(AsyncState):
-    """The code field is on screen, waiting on a human."""
+    """The code field is on screen and no code was supplied yet."""
 
     name = "awaiting_code"
-    transitions = {"inbox": "code accepted"}
+    transitions = {"entering_code": "code supplied"}
     handoff = True
-    need = "one-time code"
 
-    async def detect(self, page: FakeAsyncPage) -> bool:
-        """Match while the code field shows."""
-        return page.screen == "code"
+    async def detect(self, page: FakeAsyncPage, ctx: dict[str, Any]) -> bool:
+        """Match while the code field shows and the context has no code."""
+        return page.screen == "code" and not ctx["code"]
 
-    async def act(self, page: FakeAsyncPage, ctx: dict[str, Any]) -> Done | Expect:
-        """Hand off while no code is available, else submit it."""
-        if not ctx["code"]:
-            return Done()
+
+class EnteringCode(AsyncState):
+    """The code field is on screen and the code is at hand."""
+
+    name = "entering_code"
+    transitions = {"inbox": "code accepted"}
+
+    async def detect(self, page: FakeAsyncPage, ctx: dict[str, Any]) -> bool:
+        """Match while the code field shows and the context has the code."""
+        return page.screen == "code" and bool(ctx["code"])
+
+    async def act(self, page: FakeAsyncPage, ctx: dict[str, Any]) -> Expect:
+        """Submit the code and expect the inbox."""
         await page.submit_code(ctx["code"])
         return Expect("inbox")
 

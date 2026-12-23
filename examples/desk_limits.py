@@ -18,7 +18,6 @@ from typing import Any
 
 from expect_observe import (
     Anomaly,
-    Done,
     Evidence,
     Expect,
     Machine,
@@ -36,7 +35,7 @@ def main() -> None:
     reporter = DashboardReporter(machine)
     machine.on_handoff(lambda paused: resolve_review(desk, paused))
     machine.on_unknown(lambda episode: None)
-    result = machine.run(desk, ctx={"review": None})
+    result = machine.run(desk, ctx={})
     reporter.close()
     print(result.state)
 
@@ -110,7 +109,7 @@ def build_ambiguous_stop() -> Machine:
 
 def resolve_review(desk: Desk, paused: Paused) -> bool:
     """Accept the review and mark the tote shipped."""
-    print("paused:", paused.state, "needs", paused.need)
+    print("paused:", paused.state)
     desk.review = False
     desk.shipping = False
     desk.shipped = True
@@ -337,20 +336,11 @@ class Review(State):
     priority = 12
     checks = ("review requested",)
     handoff = True
-    need = "confirm the tote before shipping"
     transitions = {"shipped": "review accepted"}
 
     def detect(self, desk: Desk) -> Evidence:
         """Match while review is requested."""
         return {"review requested": desk.review}
-
-    def act(self, desk: Desk, ctx: dict[str, Any]) -> Done | Expect:
-        """Hand off until the caller records a decision."""
-        if ctx.get("review") != "accept":
-            return Done()
-        desk.shipped = True
-        desk.screen = "shipped"
-        return Expect("shipped")
 
 
 class Shipping(State):

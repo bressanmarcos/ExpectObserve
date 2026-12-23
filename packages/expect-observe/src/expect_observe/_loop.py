@@ -26,7 +26,6 @@ from expect_observe.runtime import Runtime, runtime_scope
 from expect_observe.state import AsyncState, State, detect_arity
 from expect_observe.types import (
     Detection,
-    Finished,
     Observation,
     Paused,
     RunResult,
@@ -84,12 +83,14 @@ def run_cycles(
                     core.start_cycle(run)
                     record = _new_record(run, events)
                     turn = _observe(core, events, world, ctx, run, settings, record)
-                    if isinstance(turn, Finished):
+                    if not isinstance(turn, Turn):
+                        if turn is None:
+                            continue
                         return turn
                     if _stops(settings, turn):
                         core.hold(run, turn)
                         return None
-                result = _rest_of_turn(core, events, world, ctx, run, settings, turn)
+                _rest_of_turn(core, events, world, ctx, run, settings, turn)
             except BaseException:
                 # Anomaly, a raising action or callback, a stop check
                 # that raised: the cycle still reports, once, before
@@ -97,8 +98,6 @@ def run_cycles(
                 # record is not repeated.
                 _emit_cycle(core, events.cycle, record)
                 raise
-            if result is not None:
-                return result
     except BaseException as exc:
         core.fail(exc)
         raise
@@ -112,19 +111,29 @@ def _observe(
     run: RunState,
     settings: RunSettings,
     record: CycleRecord | None,
-) -> Turn | Finished:
-    """Observe and report; a confirmed state may already end the execution."""
+) -> Turn | RunResult | None:
+    """Observe and report; a confirmed state may end or pause the execution.
+
+    Returns the turn left to finish, the end of the execution, or
+    ``None`` when a handoff callback resolved the pause and the next
+    cycle observes again.
+    """
     matched = matched_states(core, world, ctx, run, record)
     _note_matched(core, record, matched)
     decision = core.observation(run, matched)
     if record is not None:
         record.observed = decision.current
     _emit_observation(core, events.observe, run, decision.candidates)
-    finished = _confirm(core, run, settings, decision)
-    if finished is not None:
-        _emit_cycle(core, events.cycle, record)
-        return finished
-    return Turn(record, decision)
+    ending = _confirm(core, run, settings, decision)
+    if ending is None:
+        return Turn(record, decision)
+    _emit_cycle(core, events.cycle, record)
+    if isinstance(ending, Paused):
+        if any(events.handoff.emit(ending)):
+            core.handoff_resolved(run)
+            return None
+        return core.pause(ending)
+    return ending
 
 
 def _rest_of_turn(
@@ -135,11 +144,8 @@ def _rest_of_turn(
     run: RunState,
     settings: RunSettings,
     turn: Turn,
-) -> RunResult | None:
-    """Act on the confirmed state, or settle what the observation earned.
-
-    Returns the end of the execution, or ``None`` to keep cycling.
-    """
+) -> None:
+    """Act on the confirmed state, or settle what the observation earned."""
     decision, record = turn.decision, turn.record
     if decision.anomaly is not None:
         _emit_cycle(core, events.cycle, record)
@@ -179,17 +185,9 @@ def _rest_of_turn(
             record.act_ms = (time.perf_counter() - started) * 1000
     if record is not None:
         record.outcome = outcome_label(outcome)
-    ending = core.act_decision(run, current, outcome)
+    core.act_decision(run, current, outcome)
     _emit_cycle(core, events.cycle, record)
-    if isinstance(ending, Paused):
-        if any(events.handoff.emit(ending)):
-            core.handoff_resolved(run)
-            return None
-        return core.pause(ending)
-    if ending is not None:
-        return ending
     settings.sleep(settings.poll)
-    return None
 
 
 async def run_cycles_async(
@@ -212,14 +210,14 @@ async def run_cycles_async(
                     turn = await _observe_async(
                         core, events, world, ctx, run, settings, record
                     )
-                    if isinstance(turn, Finished):
+                    if not isinstance(turn, Turn):
+                        if turn is None:
+                            continue
                         return turn
                     if _stops(settings, turn):
                         core.hold(run, turn)
                         return None
-                result = await _rest_of_turn_async(
-                    core, events, world, ctx, run, settings, turn
-                )
+                await _rest_of_turn_async(core, events, world, ctx, run, settings, turn)
             except BaseException:
                 # Anomaly, a raising action or callback, a stop check
                 # that raised: the cycle still reports, once, before
@@ -227,8 +225,6 @@ async def run_cycles_async(
                 # record is not repeated.
                 await _emit_cycle_async(core, events.cycle, record)
                 raise
-            if result is not None:
-                return result
     except BaseException as exc:
         core.fail(exc)
         raise
@@ -242,7 +238,7 @@ async def _observe_async(
     run: RunState,
     settings: RunSettings,
     record: CycleRecord | None,
-) -> Turn | Finished:
+) -> Turn | RunResult | None:
     """Async twin of :func:`_observe`."""
     matched = await matched_states_async(core, world, ctx, run, record)
     _note_matched(core, record, matched)
@@ -250,11 +246,16 @@ async def _observe_async(
     if record is not None:
         record.observed = decision.current
     await _emit_observation_async(core, events.observe, run, decision.candidates)
-    finished = _confirm(core, run, settings, decision)
-    if finished is not None:
-        await _emit_cycle_async(core, events.cycle, record)
-        return finished
-    return Turn(record, decision)
+    ending = _confirm(core, run, settings, decision)
+    if ending is None:
+        return Turn(record, decision)
+    await _emit_cycle_async(core, events.cycle, record)
+    if isinstance(ending, Paused):
+        if any(await events.handoff.emit_async(ending)):
+            core.handoff_resolved(run)
+            return None
+        return core.pause(ending)
+    return ending
 
 
 async def _rest_of_turn_async(
@@ -265,7 +266,7 @@ async def _rest_of_turn_async(
     run: RunState,
     settings: RunSettings,
     turn: Turn,
-) -> RunResult | None:
+) -> None:
     """Async twin of :func:`_rest_of_turn`."""
     decision, record = turn.decision, turn.record
     if decision.anomaly is not None:
@@ -306,23 +307,15 @@ async def _rest_of_turn_async(
             record.act_ms = (time.perf_counter() - started) * 1000
     if record is not None:
         record.outcome = outcome_label(outcome)
-    ending = core.act_decision(run, current, outcome)
+    core.act_decision(run, current, outcome)
     await _emit_cycle_async(core, events.cycle, record)
-    if isinstance(ending, Paused):
-        if any(await events.handoff.emit_async(ending)):
-            core.handoff_resolved(run)
-            return None
-        return core.pause(ending)
-    if ending is not None:
-        return ending
     await settings.sleep(settings.poll)
-    return None
 
 
 def _confirm(
     core: Core, run: RunState, settings: RunSettings, decision: ObservationDecision
-) -> Finished | None:
-    """Enter a confirmed state and check stop and final before acting."""
+) -> RunResult | None:
+    """Enter a confirmed state and check stop, final, and handoff before acting."""
     if decision.anomaly is not None or decision.unknown is not None:
         return None
     current = decision.current

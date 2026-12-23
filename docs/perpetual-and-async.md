@@ -41,7 +41,7 @@ print(result.state, ctx["ticks"])
   turn off explicitly: `timeout = None`, `max_acts_per_state=None`,
   `max_cycles=None`. Perpetual alone disables nothing.
 - `should_stop` is checked after observation, before `act()`. The
-  run ends cleanly, or on `Done()`.
+  run ends cleanly there, or when a final state is observed.
 - Still one run. To watch again after stopping, build a fresh
   machine.
 

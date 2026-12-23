@@ -9,7 +9,6 @@ from expect_observe import (
     AsyncMachine,
     AsyncState,
     Cycle,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -55,16 +54,21 @@ class C(State):
 class Gate(State):
     name = "gate"
     handoff = True
-    need = "approval"
+    transitions = {"approved": ""}
+
+    def detect(self, world, ctx):
+        return world["stage"] == "gate" and not ctx.get("approved")
+
+
+class Approved(State):
+    name = "approved"
     transitions = {"c": ""}
 
-    def detect(self, world):
-        return world["stage"] == "gate"
+    def detect(self, world, ctx):
+        return world["stage"] == "gate" and bool(ctx.get("approved"))
 
     def act(self, world, ctx):
-        world["acts"].append("gate")
-        if not ctx.get("approved"):
-            return Done()
+        world["acts"].append("approved")
         world["stage"] = "c"
         return Expect("c")
 
@@ -170,18 +174,18 @@ def test_run_continues_a_stepped_execution() -> None:
     assert world["acts"] == ["a", "b"]
 
 
-def test_a_handoff_pause_continues_through_step() -> None:
-    machine = Machine("gate", states=[Gate(), C()], poll=0)
+def test_a_handoff_pauses_in_the_step_that_observed_it() -> None:
+    machine = Machine("gate", states=[Gate(), Approved(), C()], poll=0)
     world = world_at("gate")
     ctx: dict = {}
 
-    assert machine.step(world, ctx) is None
-    assert machine.step(world, ctx) == Paused("gate", "approval")
+    assert machine.step(world, ctx) == Paused("gate")
+    assert machine.step(world, ctx) == Paused("gate")
     ctx["approved"] = True
     assert machine.step(world, ctx) is None
-    assert world["acts"] == ["gate"]
+    assert world["acts"] == []
     assert machine.step(world, ctx) == Finished("c")
-    assert world["acts"] == ["gate", "gate"]
+    assert world["acts"] == ["approved"]
 
 
 def test_a_finished_execution_takes_no_more_steps() -> None:
@@ -215,9 +219,9 @@ def test_max_cycles_counts_across_steps() -> None:
 
 
 def test_max_cycles_counts_across_a_handoff_pause() -> None:
-    machine = Machine("gate", states=[Gate(), C()], poll=0, max_cycles=1)
+    machine = Machine("gate", states=[Gate(), Approved(), C()], poll=0, max_cycles=1)
     world = world_at("gate")
-    assert machine.run(world, {}) == Paused("gate", "approval")
+    assert machine.run(world, {}) == Paused("gate")
     with pytest.raises(Anomaly, match="max_cycles"):
         machine.run(world, {"approved": True})
 
