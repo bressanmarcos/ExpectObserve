@@ -1,15 +1,89 @@
 name: Publish to PyPI
 
+# Two ways in. Run this workflow by hand on main to release: CI runs,
+# semantic-release picks the next version from the commits since the
+# last v* tag, the release commit and tag are pushed to main, and both
+# distributions are published. Pushing a v* tag yourself publishes it
+# as is. A tag pushed by the manual run does not start this workflow
+# again, so each release publishes once.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump; computed reads the commits since the last tag
+        type: choice
+        options: [computed, patch, minor, major]
+        default: computed
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    env:
+      BUMP: ${{ inputs.bump }}
+      GIT_COMMIT_AUTHOR: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+      # Pinned with hashes; see the comment in the requirements file.
+      - name: Install semantic-release
+        run: |
+          uv venv "$RUNNER_TEMP/psr" --python 3.13
+          uv pip install --python "$RUNNER_TEMP/psr" --require-hashes \
+            -r .github/release-requirements.txt
+      - name: Pick the version
+        id: version
+        run: |
+          git switch -C main
+          force=()
+          if [ "$BUMP" != computed ]; then force=("--$BUMP"); fi
+          version="$("$RUNNER_TEMP/psr/bin/semantic-release" version --print "${force[@]}")"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already released: no feat, fix, perf, or breaking commit since it"
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Commit the release
+        run: |
+          force=()
+          if [ "$BUMP" != computed ]; then force=("--$BUMP"); fi
+          "$RUNNER_TEMP/psr/bin/semantic-release" version \
+            --no-push --no-tag --no-changelog --no-vcs-release "${force[@]}"
+          test "$(git log -1 --format=%s)" = "chore: release ${{ steps.version.outputs.version }}"
+      - name: Tag and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${{ steps.version.outputs.tag }}" \
+            -m "expect-observe ${{ steps.version.outputs.version }}"
+          git push --atomic origin main "${{ steps.version.outputs.tag }}"
+
   publish:
+    needs: release
+    if: >-
+      always() && (github.event_name == 'push' || needs.release.result == 'success')
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -18,6 +92,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag || github.ref }}
       - uses: astral-sh/setup-uv@v7
       # One tag publishes both distributions, expect-observe and
       # expect-observe-dashboard, at the same version. Each PyPI

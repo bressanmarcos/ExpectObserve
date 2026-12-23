@@ -188,24 +188,32 @@ description and mark the commit with `!`.
 
 ## Releasing
 
-Releases are manual, by tag, and publish both distributions at the
-same version:
+Releases publish both distributions at the same version, from the
+manual run of the publish workflow:
 
-1. Bump the version in `packages/expect-observe/pyproject.toml`,
-   `packages/expect-observe/src/expect_observe/__init__.py`, and
-   `packages/expect-observe-dashboard/pyproject.toml`, move the changelog
-   Unreleased section under the new version, and update the
-   same-minor pins: the core `dashboard` extra and the dashboard
-   dependency on the core.
-2. Run `make check` and `make build`, and inspect
-   both wheels: core without dashboard files, dashboard with its
-   assets.
-3. Push the release commit, then push an annotated `vX.Y.Z` tag.
-   The publish workflow builds both distributions and uploads
-   them in one run. Each PyPI project, `expect-observe` and
-   `expect-observe-dashboard`, needs its own trusted publisher
-   pointing at this repository, the `publish.yml` workflow, and
-   the `pypi` environment; a new project is configured once as a
-   pending publisher before its first tag.
+1. Keep the changelog Unreleased section up to date as changes land.
+   The release refuses to run while it is empty.
+2. In GitHub Actions, run **Publish to PyPI** on `main`. Leave
+   `bump` on `computed` to let
+   [python-semantic-release](https://python-semantic-release.readthedocs.io/)
+   pick the version from the Conventional Commits since the last
+   `v*` tag: a breaking change or `feat` bumps the minor version
+   while on 0.x, `fix` or `perf` the patch. Choose `patch`, `minor`,
+   or `major` to override it.
+3. The run calls CI, then commits `chore: release X.Y.Z` to `main`
+   with both versions, `__version__`, the same-minor pins between
+   the distributions, the changelog heading, and `uv.lock`. It tags
+   that commit `vX.Y.Z`, pushes both, builds, and uploads both
+   distributions. [`scripts/prepare_release.py`](scripts/prepare_release.py)
+   does the pins and the changelog heading. Each PyPI project,
+   `expect-observe` and `expect-observe-dashboard`, needs its own
+   trusted publisher pointing at this repository, the `publish.yml`
+   workflow, and the `pypi` environment; a new project is configured
+   once as a pending publisher before its first release.
 4. Verify both projects on PyPI and a clean install of
    `expect-observe` alone and of `expect-observe[dashboard]`.
+
+Pushing a `vX.Y.Z` tag by hand still publishes that commit as is.
+semantic-release is installed from
+[`.github/release-requirements.txt`](.github/release-requirements.txt),
+pinned with hashes; review a new version before bumping it there.
