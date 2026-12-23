@@ -23,7 +23,7 @@ page is, so the same shape works for a robot, a file, or an API.
 ## Watch a run
 
 The dashboard is not part of the core install. Install it, start
-it, then pass `dashboard=True` to `run()` or `resume()`:
+it, then build the machine with `dashboard=True`:
 
 ```bash
 pip install "expect-observe[dashboard]"
@@ -147,33 +147,33 @@ class Inbox(State):
         return page.locator("#inbox").is_visible()
 
 
-machine = Machine("login", states=[LoginForm(), LoginError(), Inbox()])
-print(machine.to_mermaid())
-# stateDiagram-v2
-#     state "Login form" as login_form
-#     note right of login_form: email field
-#     note right of login_form: password field
-#     note right of login_form: no error banner
-#     state "Login error" as login_error
-#     login_error --> login_form : retry
-#     login_form --> inbox : signed in
-#     login_form --> login_error : rejected
-#     inbox --> [*]
-
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     page = browser.new_page()
     page.set_content(LOGIN_PAGE)
+    machine = Machine(
+        "login",
+        states=[LoginForm(), LoginError(), Inbox()],
+        poll=0.05,
+        sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
+    )
+    print(machine.to_mermaid())
+    # stateDiagram-v2
+    #     state "Login form" as login_form
+    #     note right of login_form: email field
+    #     note right of login_form: password field
+    #     note right of login_form: no error banner
+    #     state "Login error" as login_error
+    #     login_error --> login_form : retry
+    #     login_form --> inbox : signed in
+    #     login_form --> login_error : rejected
+    #     inbox --> [*]
+
     ctx = {
         "email": "ada@example.com",
         "passwords": ["wrong password", "correct horse"],
     }
-    result = machine.run(
-        page,
-        ctx=ctx,
-        poll=0.05,
-        sleep=lambda seconds: page.wait_for_timeout(seconds * 1000),
-    )
+    result = machine.run(page, ctx=ctx)
     print(result.state)
     # inbox
     browser.close()
@@ -218,7 +218,7 @@ as `expect_observe_dashboard`.
 Read in order. Each page teaches one thing, example first:
 
 1. [Your first machine](docs/first-machine.md): states, `detect`,
-   `act`, `Expect`, `Stay`, `Done`.
+   `act`, `Expect`, `Stay`, stepping with `step()`.
 2. [Evidence and context](docs/evidence-and-context.md): named
    checks, passing data through `ctx`, dependencies through `self`,
    watching each observation
@@ -227,7 +227,7 @@ Read in order. Each page teaches one thing, example first:
 3. [Browser automation](docs/browser-automation.md): the Playwright
    and Selenium shape, confirmed actions, unexpected branches.
 4. [Pause for a human](docs/handoff.md): handoff, `Paused`,
-   `resume()`, `machine.on_handoff`.
+   continuing with `run()`, `machine.on_handoff`.
 5. [When nothing matches](docs/unknown-and-guards.md): transient
    unknown, anomalies, guards, strict mode, the store.
 6. [Perpetual and async](docs/perpetual-and-async.md): machines
@@ -243,7 +243,7 @@ Read in order. Each page teaches one thing, example first:
 Complete runnable programs:
 
 - [quickstart.py](examples/quickstart.py): Playwright login, diagram printed.
-- [login_with_code.py](examples/login_with_code.py): handoff and resume.
+- [login_with_code.py](examples/login_with_code.py): handoff and continuing the same execution.
 - [confirmed_send.py](examples/confirmed_send.py): send once, confirm
   by observation.
 - [form_submission.py](examples/form_submission.py): a validation

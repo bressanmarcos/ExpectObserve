@@ -1,4 +1,4 @@
-"""Watch a machine run: what ``dashboard`` on ``run()`` and ``resume()`` uses.
+"""Watch a machine run: what ``dashboard`` on ``run()`` and ``step()`` uses.
 
 The core imports this module only when a call passes ``dashboard``,
 so a run that leaves the argument off never loads this package. The
@@ -35,7 +35,7 @@ _PROBE_TIMEOUT = 2.0
 
 @dataclass
 class DashboardExecution:
-    """Dashboard identity of one execution, kept across ``run()`` and ``resume()``.
+    """Dashboard identity of one execution, kept across the calls that run it.
 
     The machine creates one the first time watching is turned on,
     and keeps it for the rest of the execution.

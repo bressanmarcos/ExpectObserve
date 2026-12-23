@@ -55,9 +55,8 @@ each `transitions` value labels its edge.
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
 | `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
-| `final` | `False` | Reaching the state ends the execution. |
-| `handoff` | `False` | `Done()` here pauses instead of ending. |
-| `need` | `""`, required if `handoff` | What the caller must supply. |
+| `final` | `False` | Observing the state ends the execution. No `act()` allowed. |
+| `handoff` | `False` | Observing the state pauses the execution before any action. No `act()` allowed, and not combined with `final`. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
 | `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing priority dispenses with declared edges in strict mode, equal priority does not. |
 
@@ -65,28 +64,34 @@ each `transitions` value labels its edge.
 
 | Signature | Purpose |
 | --- | --- |
-| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1)` | Build and validate. |
-| `machine.run(world, ctx, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Run one execution. Returns `Finished` or `Paused`. `dashboard=True` reports it to the dashboard already running on the local default URL. |
-| `machine.resume(world, ctx, ...)` | Continue a handoff pause. Same arguments as `run()`. |
-| `machine.on_observe(callback, suppress=True)`, `on_cycle`, `on_unknown`, `on_anomaly`, `on_handoff` | Subscribe a callback to that event; returns the function that unsubscribes it. Subscribers stay across `run()` and `resume()`. With `suppress=False`, a raising subscriber stops the run with `CallbackFailed` after the others ran. |
+| `Machine(name, states=[...], mode="lenient", store=None, max_acts_per_state=20, perpetual=False, unknown_grace_cycles=3, reobserve_before_act=True, near_miss_max_missing=1, poll=3.0, max_cycles=1000, should_stop=None, sleep=time.sleep, dashboard=False)` | Build and validate. `poll` is the pause between observations, `max_cycles` caps the whole execution across calls, `should_stop` is checked before each `act()`, `sleep` performs the pause. `dashboard=True` reports every call to the dashboard already running on the local default URL; a URL names another one. |
+| `machine.run(world, ctx)` | Run the execution: start it, or continue it past a handoff pause or after `step()`. Returns `Finished` or `Paused`. |
+| `machine.step(world, ctx, only_valid_states=True)` | Run the execution one step: finish what the last call left, then stop right before the next `act()`. Returns `None` between steps, or `Finished` or `Paused`. `only_valid_states=False` also stops at unknown observations and before an anomaly raises. |
+| `machine.on_observe(callback, suppress=True)`, `on_cycle`, `on_unknown`, `on_anomaly`, `on_handoff` | Subscribe a callback to that event; returns the function that unsubscribes it. Subscribers stay across calls. With `suppress=False`, a raising subscriber stops the run with `CallbackFailed` after the others ran. |
 | `machine.observe(world, last=None, expected=None, ctx=None)` | The observed state, uniqueness guard applied. Raises `Anomaly`. |
 | `machine.matched(world, ctx=None)` | Every matching state name. Refreshes `machine.evidence`. |
 | `machine.edges()` | Declared edges between real states, and dynamic observed edges. The wildcard is permission, not an edge. |
 | `machine.snapshot()` | Declared shape as frozen serializable data: `MachineSnapshot` with states, declared transitions and labels, mode, perpetual flag, and near-miss sensitivity. No state instance travels with it. |
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
-| `AsyncMachine(...)`, `await machine.run(...)`, `await machine.resume(...)` | The async twin, built from `AsyncState` instances. |
+| `AsyncMachine(...)`, `await machine.run(...)`, `await machine.step(...)` | The async twin, built from `AsyncState` instances. |
+
+`Machine[W, C]` and `AsyncMachine[W, C]` are generic over the world
+and context types, inferred from states declared as `State[W, C]` or
+`AsyncState[W, C]`; `run`, `step`, `observe`, and `matched` take
+those types. Unparametrized states leave both open.
 
 Attributes: `name`, `mode`, `store`, `max_acts_per_state`,
 `perpetual`, `unknown_grace_cycles`, `reobserve_before_act`,
-`near_miss_max_missing`, `states`, `observed`, `evidence`,
-`run_id`. `run_id` is `None` until a call passes `dashboard`, then
-it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
+`near_miss_max_missing`, `poll`, `max_cycles`, `should_stop`,
+`sleep`, `dashboard`, `states`, `observed`, `evidence`, `run_id`.
+`run_id` is `None` until a watched call starts, then it stays for
+every later call of the execution. `Mode` is `"lenient"` or
 `"strict"`.
 
 ## Results and failures
 
 - `Finished(state, unknown_episodes)`: the execution ended.
-- `Paused(state, need, unknown_episodes)`: handoff pause.
+- `Paused(state, unknown_episodes)`: handoff pause.
 - `UnknownState`: one transient unknown episode, declared to the
   `on_unknown` subscribers.
 - `Anomaly` with `kind` in `unknown`, `ambiguous`, `undeclared`,
@@ -120,8 +125,8 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
   `suppress=False` raised; its `__cause__` is an `ExceptionGroup`
   of their exceptions.
 - `NoActiveRun`: `get_runtime()` called outside a run.
-- `MachineAlreadyRan`: second `run()` on one machine.
-- `ResumeNotAllowed`: `resume()` without a handoff pause.
+- `MachineAlreadyRan`: `run()` or `step()` after the execution
+  ended.
 - `DashboardNotInstalled`: `dashboard` was set and the extra is
   not installed. The run does not start. Install with
   `pip install "expect-observe[dashboard]"`.
@@ -137,10 +142,11 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
 - `StateName`: a state's name, a plain alias for `str`.
 - `Evidence`, `Detection`, `ObservedEvidence`: the evidence types,
   see [Evidence and context](evidence-and-context.md).
-- `Outcome`: what `act()` returns, `Expect`, `Stay`, `Done`, or
-  `None`. `Expect` takes one or more destinations and combines with
-  `|`; `Stay` is sugar for expecting the current state; `None`
-  expects nothing.
+- `Outcome`: what `act()` returns, `Expect`, `Stay`, or `None`.
+  `Expect` takes one or more destinations and combines with `|`;
+  `Stay` is sugar for expecting the current state; `None` expects
+  nothing. No outcome ends or pauses an execution; observing a
+  `final` or `handoff` state does.
 
 ## Limits, honestly
 
@@ -151,8 +157,8 @@ it stays for the execution, including `resume()`. `Mode` is `"lenient"` or
   with a threshold as named evidence.
 - One machine, one execution. Recreate through the builder. The store
   carries what earlier executions learned.
-- Handoff declares pause and need. Channel, wait, and approval
-  policy belong to the caller.
+- Handoff declares the pause; its state name and label say what is
+  missing. Channel, wait, and approval policy belong to the caller.
 - Unknown grace tolerates an unmodeled instant and delays real
   failure detection by the same window. Choose the number on purpose.
 - Sync and async states never mix. Pick the loop your world has.

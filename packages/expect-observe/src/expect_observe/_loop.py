@@ -14,9 +14,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-from expect_observe._core import Core, CycleRecord, RunState
+from expect_observe._core import (
+    Core,
+    CycleRecord,
+    ObservationDecision,
+    RunState,
+    Turn,
+)
 from expect_observe._events import Events, Subscribers
-from expect_observe.errors import Anomaly
 from expect_observe.runtime import Runtime, runtime_scope
 from expect_observe.state import AsyncState, State, detect_arity
 from expect_observe.types import (
@@ -33,17 +38,20 @@ _logger = logging.getLogger("expect_observe")
 
 @dataclass(frozen=True, kw_only=True)
 class RunSettings:
-    """What one ``run()`` or ``resume()`` call asked for, besides world and context.
+    """How the machine paces and stops a call, and where a step stops.
 
     The sync machine fills it with a plain ``sleep`` for
     :func:`run_cycles`, and the async one with an awaitable one for
-    :func:`run_cycles_async`.
+    :func:`run_cycles_async`. ``stepping`` is set by ``step()``, which
+    stops once a state is confirmed for its action, and without
+    ``only_valid_states`` at every observation.
     """
 
     poll: float
-    max_cycles: int | None
     sleep: Callable[[float], Any]
     should_stop: Callable[[], bool] | None
+    stepping: bool = False
+    only_valid_states: bool = True
 
 
 def run_cycles(
@@ -53,84 +61,36 @@ def run_cycles(
     ctx: Any,
     run: RunState,
     settings: RunSettings,
-) -> RunResult:
+) -> RunResult | None:
     """The loop: collect evidence, act, callback, sleep.
 
     Every decision comes from the core; this loop only sequences
-    the calls that leave the library. With an ``on_cycle``
-    subscriber, each turn fills a cycle record as it unfolds and
-    emits it exactly once on every way out, before the other events
-    and the pause between cycles. Without one, no record exists and
-    nothing is copied.
+    the calls that leave the library. Each turn observes, then
+    acts on the confirmed state or settles what the observation
+    earned. A stepping call stops between the two, returns
+    ``None``, and leaves the turn with the core: the next call
+    finishes it first. With an ``on_cycle`` subscriber, each turn
+    fills a cycle record as it unfolds and emits it exactly once on
+    every way out, before the other events and the pause between
+    cycles. Without one, no record exists and nothing is copied.
     """
     try:
-        while settings.max_cycles is None or run.cycles < settings.max_cycles:
-            run.cycles += 1
-            record = _new_record(run, events)
+        while True:
+            turn, run.pending = run.pending, None
+            record = None if turn is None else turn.record
             try:
-                matched = matched_states(core, world, ctx, run, record)
-                _note_matched(core, record, matched)
-                decision = core.observation(run, matched)
-                if record is not None:
-                    record.observed = decision.current
-                _emit_observation(core, events.observe, run, decision.candidates)
-                if decision.anomaly is not None:
-                    _emit_cycle(core, events.cycle, record)
-                    events.anomaly.emit(decision.anomaly)
-                    raise decision.anomaly
-                if decision.unknown is not None:
-                    _emit_cycle(core, events.cycle, record)
-                    if decision.unknown.cycles == 1:
-                        if events.unknown:
-                            events.unknown.emit(decision.unknown)
-                        else:
-                            _logger.warning("%s", decision.unknown.message)
-                    settings.sleep(settings.poll)
-                    continue
-                current = decision.current
-                assert current is not None  # confirmed: one candidate
-                core.observe_decision(run, current)
-                finished = core.pre_act(current, settings.should_stop)
-                if finished is not None:
-                    _emit_cycle(core, events.cycle, record)
-                    return finished
-                state = cast("State", core.states[current])
-                if core.reobserve_enabled(current):
-                    runtime = core.runtime_snapshot(
-                        run, current, expected=run.cycle_expected
-                    )
-                    result = _detect(state, world, ctx, runtime, record, current)
-                    if not core.record_detection(current, result):
-                        # The world changed between observation and
-                        # action: never act on a stale state, consume
-                        # no budget, and restart observing at once.
-                        if record is not None:
-                            record.outcome = "aborted"
-                        _emit_cycle(core, events.cycle, record)
-                        continue
-                core.act_guard(run, current)
-                runtime = core.runtime_snapshot(
-                    run, current, expected=run.cycle_expected
-                )
-                started = _clock(record)
-                try:
-                    with runtime_scope(runtime):
-                        outcome = state.act(world, ctx)
-                finally:
-                    if record is not None:
-                        record.act_ms = (time.perf_counter() - started) * 1000
-                if record is not None:
-                    record.outcome = outcome_label(outcome)
-                decision = core.act_decision(run, current, outcome)
-                _emit_cycle(core, events.cycle, record)
-                if isinstance(decision, Paused):
-                    if any(events.handoff.emit(decision)):
-                        core.handoff_resolved(run)
-                        continue
-                    return core.pause(decision)
-                if decision is not None:
-                    return decision
-                settings.sleep(settings.poll)
+                if turn is None:
+                    core.start_cycle(run)
+                    record = _new_record(run, events)
+                    turn = _observe(core, events, world, ctx, run, settings, record)
+                    if not isinstance(turn, Turn):
+                        if turn is None:
+                            continue
+                        return turn
+                    if _stops(settings, turn):
+                        core.hold(run, turn)
+                        return None
+                _rest_of_turn(core, events, world, ctx, run, settings, turn)
             except BaseException:
                 # Anomaly, a raising action or callback, a stop check
                 # that raised: the cycle still reports, once, before
@@ -138,10 +98,96 @@ def run_cycles(
                 # record is not repeated.
                 _emit_cycle(core, events.cycle, record)
                 raise
-        raise Anomaly("max_cycles", str(settings.max_cycles))
     except BaseException as exc:
         core.fail(exc)
         raise
+
+
+def _observe(
+    core: Core,
+    events: Events,
+    world: Any,
+    ctx: Any,
+    run: RunState,
+    settings: RunSettings,
+    record: CycleRecord | None,
+) -> Turn | RunResult | None:
+    """Observe and report; a confirmed state may end or pause the execution.
+
+    Returns the turn left to finish, the end of the execution, or
+    ``None`` when a handoff callback resolved the pause and the next
+    cycle observes again.
+    """
+    matched = matched_states(core, world, ctx, run, record)
+    _note_matched(core, record, matched)
+    decision = core.observation(run, matched)
+    if record is not None:
+        record.observed = decision.current
+    _emit_observation(core, events.observe, run, decision.candidates)
+    ending = _confirm(core, run, settings, decision)
+    if ending is None:
+        return Turn(record, decision)
+    _emit_cycle(core, events.cycle, record)
+    if isinstance(ending, Paused):
+        if any(events.handoff.emit(ending)):
+            core.handoff_resolved(run)
+            return None
+        return core.pause(ending)
+    return ending
+
+
+def _rest_of_turn(
+    core: Core,
+    events: Events,
+    world: Any,
+    ctx: Any,
+    run: RunState,
+    settings: RunSettings,
+    turn: Turn,
+) -> None:
+    """Act on the confirmed state, or settle what the observation earned."""
+    decision, record = turn.decision, turn.record
+    if decision.anomaly is not None:
+        _emit_cycle(core, events.cycle, record)
+        events.anomaly.emit(decision.anomaly)
+        raise decision.anomaly
+    if decision.unknown is not None:
+        _emit_cycle(core, events.cycle, record)
+        if decision.unknown.cycles == 1:
+            if events.unknown:
+                events.unknown.emit(decision.unknown)
+            else:
+                _logger.warning("%s", decision.unknown.message)
+        settings.sleep(settings.poll)
+        return None
+    current = decision.current
+    assert current is not None  # confirmed: one candidate
+    state = cast("State", core.states[current])
+    if core.reobserve_enabled(current):
+        runtime = core.runtime_snapshot(run, current, expected=run.cycle_expected)
+        result = _detect(state, world, ctx, runtime, record, current)
+        if not core.record_detection(current, result):
+            # The world changed between observation and action: never
+            # act on a stale state, consume no budget, and restart
+            # observing at once.
+            if record is not None:
+                record.outcome = "aborted"
+            _emit_cycle(core, events.cycle, record)
+            return None
+    core.act_guard(run, current)
+    runtime = core.runtime_snapshot(run, current, expected=run.cycle_expected)
+    started = _clock(record)
+    try:
+        with runtime_scope(runtime):
+            outcome = state.act(world, ctx)
+    finally:
+        if record is not None:
+            record.act_ms = (time.perf_counter() - started) * 1000
+    if record is not None:
+        record.outcome = outcome_label(outcome)
+    core.act_decision(run, current, outcome)
+    _emit_cycle(core, events.cycle, record)
+    settings.sleep(settings.poll)
 
 
 async def run_cycles_async(
@@ -151,80 +197,27 @@ async def run_cycles_async(
     ctx: Any,
     run: RunState,
     settings: RunSettings,
-) -> RunResult:
+) -> RunResult | None:
     """Async twin of :func:`run_cycles`, awaiting each call into user code."""
     try:
-        while settings.max_cycles is None or run.cycles < settings.max_cycles:
-            run.cycles += 1
-            record = _new_record(run, events)
+        while True:
+            turn, run.pending = run.pending, None
+            record = None if turn is None else turn.record
             try:
-                matched = await matched_states_async(core, world, ctx, run, record)
-                _note_matched(core, record, matched)
-                decision = core.observation(run, matched)
-                if record is not None:
-                    record.observed = decision.current
-                await _emit_observation_async(
-                    core, events.observe, run, decision.candidates
-                )
-                if decision.anomaly is not None:
-                    await _emit_cycle_async(core, events.cycle, record)
-                    await events.anomaly.emit_async(decision.anomaly)
-                    raise decision.anomaly
-                if decision.unknown is not None:
-                    await _emit_cycle_async(core, events.cycle, record)
-                    if decision.unknown.cycles == 1:
-                        if events.unknown:
-                            await events.unknown.emit_async(decision.unknown)
-                        else:
-                            _logger.warning("%s", decision.unknown.message)
-                    await settings.sleep(settings.poll)
-                    continue
-                current = decision.current
-                assert current is not None  # confirmed: one candidate
-                core.observe_decision(run, current)
-                finished = core.pre_act(current, settings.should_stop)
-                if finished is not None:
-                    await _emit_cycle_async(core, events.cycle, record)
-                    return finished
-                state = cast("AsyncState", core.states[current])
-                if core.reobserve_enabled(current):
-                    runtime = core.runtime_snapshot(
-                        run, current, expected=run.cycle_expected
+                if turn is None:
+                    core.start_cycle(run)
+                    record = _new_record(run, events)
+                    turn = await _observe_async(
+                        core, events, world, ctx, run, settings, record
                     )
-                    result = await _detect_async(
-                        state, world, ctx, runtime, record, current
-                    )
-                    if not core.record_detection(current, result):
-                        # The world changed between observation and
-                        # action: never act on a stale state, consume
-                        # no budget, and restart observing at once.
-                        if record is not None:
-                            record.outcome = "aborted"
-                        await _emit_cycle_async(core, events.cycle, record)
-                        continue
-                core.act_guard(run, current)
-                runtime = core.runtime_snapshot(
-                    run, current, expected=run.cycle_expected
-                )
-                started = _clock(record)
-                try:
-                    with runtime_scope(runtime):
-                        outcome = await state.act(world, ctx)
-                finally:
-                    if record is not None:
-                        record.act_ms = (time.perf_counter() - started) * 1000
-                if record is not None:
-                    record.outcome = outcome_label(outcome)
-                decision = core.act_decision(run, current, outcome)
-                await _emit_cycle_async(core, events.cycle, record)
-                if isinstance(decision, Paused):
-                    if any(await events.handoff.emit_async(decision)):
-                        core.handoff_resolved(run)
-                        continue
-                    return core.pause(decision)
-                if decision is not None:
-                    return decision
-                await settings.sleep(settings.poll)
+                    if not isinstance(turn, Turn):
+                        if turn is None:
+                            continue
+                        return turn
+                    if _stops(settings, turn):
+                        core.hold(run, turn)
+                        return None
+                await _rest_of_turn_async(core, events, world, ctx, run, settings, turn)
             except BaseException:
                 # Anomaly, a raising action or callback, a stop check
                 # that raised: the cycle still reports, once, before
@@ -232,10 +225,115 @@ async def run_cycles_async(
                 # record is not repeated.
                 await _emit_cycle_async(core, events.cycle, record)
                 raise
-        raise Anomaly("max_cycles", str(settings.max_cycles))
     except BaseException as exc:
         core.fail(exc)
         raise
+
+
+async def _observe_async(
+    core: Core,
+    events: Events,
+    world: Any,
+    ctx: Any,
+    run: RunState,
+    settings: RunSettings,
+    record: CycleRecord | None,
+) -> Turn | RunResult | None:
+    """Async twin of :func:`_observe`."""
+    matched = await matched_states_async(core, world, ctx, run, record)
+    _note_matched(core, record, matched)
+    decision = core.observation(run, matched)
+    if record is not None:
+        record.observed = decision.current
+    await _emit_observation_async(core, events.observe, run, decision.candidates)
+    ending = _confirm(core, run, settings, decision)
+    if ending is None:
+        return Turn(record, decision)
+    await _emit_cycle_async(core, events.cycle, record)
+    if isinstance(ending, Paused):
+        if any(await events.handoff.emit_async(ending)):
+            core.handoff_resolved(run)
+            return None
+        return core.pause(ending)
+    return ending
+
+
+async def _rest_of_turn_async(
+    core: Core,
+    events: Events,
+    world: Any,
+    ctx: Any,
+    run: RunState,
+    settings: RunSettings,
+    turn: Turn,
+) -> None:
+    """Async twin of :func:`_rest_of_turn`."""
+    decision, record = turn.decision, turn.record
+    if decision.anomaly is not None:
+        await _emit_cycle_async(core, events.cycle, record)
+        await events.anomaly.emit_async(decision.anomaly)
+        raise decision.anomaly
+    if decision.unknown is not None:
+        await _emit_cycle_async(core, events.cycle, record)
+        if decision.unknown.cycles == 1:
+            if events.unknown:
+                await events.unknown.emit_async(decision.unknown)
+            else:
+                _logger.warning("%s", decision.unknown.message)
+        await settings.sleep(settings.poll)
+        return None
+    current = decision.current
+    assert current is not None  # confirmed: one candidate
+    state = cast("AsyncState", core.states[current])
+    if core.reobserve_enabled(current):
+        runtime = core.runtime_snapshot(run, current, expected=run.cycle_expected)
+        result = await _detect_async(state, world, ctx, runtime, record, current)
+        if not core.record_detection(current, result):
+            # The world changed between observation and action: never
+            # act on a stale state, consume no budget, and restart
+            # observing at once.
+            if record is not None:
+                record.outcome = "aborted"
+            await _emit_cycle_async(core, events.cycle, record)
+            return None
+    core.act_guard(run, current)
+    runtime = core.runtime_snapshot(run, current, expected=run.cycle_expected)
+    started = _clock(record)
+    try:
+        with runtime_scope(runtime):
+            outcome = await state.act(world, ctx)
+    finally:
+        if record is not None:
+            record.act_ms = (time.perf_counter() - started) * 1000
+    if record is not None:
+        record.outcome = outcome_label(outcome)
+    core.act_decision(run, current, outcome)
+    await _emit_cycle_async(core, events.cycle, record)
+    await settings.sleep(settings.poll)
+
+
+def _confirm(
+    core: Core, run: RunState, settings: RunSettings, decision: ObservationDecision
+) -> RunResult | None:
+    """Enter a confirmed state and check stop, final, and handoff before acting."""
+    if decision.anomaly is not None or decision.unknown is not None:
+        return None
+    current = decision.current
+    assert current is not None  # confirmed: one candidate
+    core.observe_decision(run, current)
+    return core.pre_act(current, settings.should_stop)
+
+
+def _stops(settings: RunSettings, turn: Turn) -> bool:
+    """Whether a stepping call stops after this observation.
+
+    It stops before the action of a confirmed state, and without
+    ``only_valid_states`` also before an unknown turn rests or an
+    anomaly raises.
+    """
+    decision = turn.decision
+    confirmed = decision.anomaly is None and decision.unknown is None
+    return settings.stepping and (confirmed or not settings.only_valid_states)
 
 
 def matched_states(
@@ -370,7 +468,7 @@ def _emit_cycle(
     Marked emitted before the call, so a strict subscriber that
     raises is never retried: it ends the run, loudly, instead of a
     journal silently missing cycles. An execution that ends this way
-    cannot resume, like any other failure inside the loop.
+    never continues, like any other failure inside the loop.
     """
     if not cycle or record is None or record.emitted:
         return

@@ -9,10 +9,9 @@ from expect_observe import _diagrams
 from expect_observe._store import Store
 from expect_observe._validation import (
     validate_machine_args,
-    validate_run_args,
     validate_states,
 )
-from expect_observe.errors import Anomaly, MachineAlreadyRan, ResumeNotAllowed
+from expect_observe.errors import Anomaly, MachineAlreadyRan
 from expect_observe.runtime import Runtime
 from expect_observe.state import (
     WILDCARD,
@@ -22,7 +21,6 @@ from expect_observe.state import (
 from expect_observe.types import (
     Cycle,
     Detection,
-    Done,
     Evidence,
     Expect,
     Finished,
@@ -101,10 +99,11 @@ class RunState:
     entered: bool = False
     unknown_cycles: int = 0
     unknown_episode: UnknownState | None = None
+    pending: "Turn | None" = None
 
 
 @dataclass
-class _ObservationDecision:
+class ObservationDecision:
     """What one observation decided, anomaly still unraised.
 
     The loops report the observation before anything else the
@@ -123,6 +122,14 @@ class _ObservationDecision:
     anomaly: Anomaly | None = None
 
 
+@dataclass(frozen=True)
+class Turn:
+    """One cycle past its observation, the rest of it still to run."""
+
+    record: CycleRecord | None
+    decision: ObservationDecision
+
+
 class Core:
     """Pure decision core shared by the sync and async machines.
 
@@ -130,7 +137,7 @@ class Core:
     a detector, an action, or a callback. A loop collects evidence
     and hands it over; the core returns decisions: the observed
     state, whether the execution finished or paused, and the anomalies
-    that bound an execution, plus the run-once and resume guards.
+    that bound an execution, plus the run-once guard.
     Validation, persistence, and diagrams live in their own modules
     and are composed here. The loop in ``_loop`` sequences the
     calls that leave the library: collecting evidence, calling
@@ -149,6 +156,7 @@ class Core:
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
+        max_cycles: int | None = 1000,
     ) -> None:
         """Create the core, validating the definition as machines do."""
         validate_machine_args(
@@ -167,6 +175,7 @@ class Core:
         self.unknown_grace_cycles = unknown_grace_cycles
         self.reobserve_before_act = reobserve_before_act
         self.near_miss_max_missing = near_miss_max_missing
+        self.max_cycles = max_cycles
         self._state_type = state_type
         self.states = validate_states(list(states), state_type, perpetual, name)
         self.evidence: ObservedEvidence = {}
@@ -174,8 +183,10 @@ class Core:
         self._unknown_episodes: list[UnknownState] = []
         self._expected_edges: set[tuple[StateName, StateName]] = set()
         self._ran = False
+        self._cycles = 0
+        self._stepping: RunState | None = None
         self._paused_handoff: StateName | None = None
-        self._resume_blocked_reason = "it has not run yet"
+        self._ended_reason = ""
 
     @property
     def observed(self) -> dict[tuple[StateName, StateName], ObservedEntry]:
@@ -226,37 +237,44 @@ class Core:
             self.name,
         )
 
-    def begin(self, resuming: bool, poll: float, max_cycles: int | None) -> RunState:
-        """Spend the execution, or continue its handoff pause, with fresh bookkeeping.
+    def begin(self) -> RunState:
+        """Start the execution, or continue it, and return its bookkeeping.
 
-        ``run()`` passes ``resuming=False`` and ``resume()`` passes
-        ``True``. Either way the arguments are validated before any
-        state changes, so a rejected argument leaves the execution unspent
-        and a pause intact.
+        An unspent execution starts. One stopped between steps
+        continues on the bookkeeping it stopped with, and one paused
+        at a handoff on fresh bookkeeping. One that ended refuses.
         """
-        if resuming:
-            if self._paused_handoff is None:
-                raise ResumeNotAllowed(
-                    f"machine {self.name!r} cannot resume: "
-                    f"{self._resume_blocked_reason}. Only an execution paused at "
-                    "a handoff state resumes; build a fresh machine "
-                    "through the builder for another execution"
-                )
-        elif self._ran:
-            hint = (
-                "it is paused at a handoff: continue it with resume()"
-                if self._paused_handoff is not None
-                else "build a fresh machine for another execution, for example "
+        if self._ran and self._stepping is None and self._paused_handoff is None:
+            raise MachineAlreadyRan(
+                f"machine {self.name!r} has already run: {self._ended_reason}. "
+                "Build a fresh machine for another execution, for example "
                 "by calling your builder function again"
             )
-            raise MachineAlreadyRan(f"machine {self.name!r} has already run: {hint}")
-        validate_run_args(poll, max_cycles)
         self.validate()
-        if resuming:
+        if self._stepping is not None:
+            run, self._stepping = self._stepping, None
+            return run
+        if self._paused_handoff is not None:
             paused, self._paused_handoff = self._paused_handoff, None
             return RunState(last=paused)
         self._ran = True
         return RunState()
+
+    def start_cycle(self, run: RunState) -> None:
+        """Count one more cycle, raising ``max_cycles`` past the cap.
+
+        The cap bounds the whole execution: every stretch around a
+        handoff pause and every step count toward it.
+        """
+        if self.max_cycles is not None and self._cycles >= self.max_cycles:
+            raise Anomaly("max_cycles", str(self.max_cycles))
+        self._cycles += 1
+        run.cycles += 1
+
+    def hold(self, run: RunState, turn: Turn) -> None:
+        """Stop the execution between steps, ``turn`` waiting to finish."""
+        run.pending = turn
+        self._stepping = run
 
     def matched_from_evidence(
         self, collected: Mapping[StateName, Detection | None]
@@ -394,7 +412,7 @@ class Core:
 
     def observation(
         self, run: RunState, matched: list[StateName]
-    ) -> _ObservationDecision:
+    ) -> ObservationDecision:
         """Decide one cycle's observation, with unknown grace.
 
         A valid candidate closes any unknown episode and is decided
@@ -414,7 +432,7 @@ class Core:
                 self._surviving_candidates(matched, run.last, run.expected)
             )
             if len(surviving) > 1:
-                return _ObservationDecision(
+                return ObservationDecision(
                     candidates=surviving,
                     anomaly=Anomaly(
                         "ambiguous",
@@ -426,10 +444,10 @@ class Core:
             try:
                 self._validate_observed(run, current)
             except Anomaly as anomaly:
-                return _ObservationDecision(
+                return ObservationDecision(
                     candidates=surviving, current=current, anomaly=anomaly
                 )
-            return _ObservationDecision(candidates=surviving, current=current)
+            return ObservationDecision(candidates=surviving, current=current)
         run.unknown_cycles += 1
         unknown = UnknownState(
             previous=run.last,
@@ -442,14 +460,14 @@ class Core:
         run.unknown_episode = unknown
         if run.unknown_cycles > self.unknown_grace_cycles:
             self._close_unknown_episode(run)
-            return _ObservationDecision(
+            return ObservationDecision(
                 candidates=(),
                 unknown=unknown,
                 anomaly=Anomaly(
                     "unknown", unknown.message, near_misses=self.near_misses()
                 ),
             )
-        return _ObservationDecision(candidates=(), unknown=unknown)
+        return ObservationDecision(candidates=(), unknown=unknown)
 
     def _close_unknown_episode(self, run: RunState) -> None:
         """Summarize and persist a finished unknown episode."""
@@ -573,7 +591,7 @@ class Core:
         timeout = self.states[current].timeout
         run.deadline = None if timeout is None else run.entered_at + timeout
         # The budget bounds one continuous stay in a state, so an
-        # observed transition, and a resume, start a fresh count. A
+        # observed transition, and a continued pause, start a fresh count. A
         # perpetual machine cycling between states is bounded per
         # visit, never by its total history, and a handoff pause
         # never eats budget.
@@ -581,25 +599,32 @@ class Core:
 
     def pre_act(
         self, current: StateName, should_stop: Callable[[], bool] | None
-    ) -> Finished | None:
-        """Decide stop and final before reobservation and ``act()``.
+    ) -> RunResult | None:
+        """Decide stop, final, and handoff before reobservation and ``act()``.
 
+        A confirmed final state ends the execution and a confirmed
+        handoff state pauses it, both before any action: neither
+        kind of state acts. The pause is returned for the loop to
+        offer its callbacks before recording it with :meth:`pause`.
         Timeout and act budget wait in :meth:`act_guard`, after the
         reobservation: an aborted action consumes no budget, and a
         state the world already left does not time out.
         """
         if should_stop is not None and should_stop():
             return self._finish(current, "the execution was stopped")
-        if self.states[current].final:
+        state = self.states[current]
+        if state.final:
             return self._finish(
                 current, f"the execution ended at final state {current!r}"
             )
+        if state.handoff:
+            return Paused(state=current, unknown_episodes=tuple(self._unknown_episodes))
         return None
 
     def _finish(self, current: StateName, reason: str) -> Finished:
-        """End the execution in ``current``, recording why resume is refused."""
+        """End the execution in ``current``, recording why it ended."""
         self._paused_handoff = None
-        self._resume_blocked_reason = reason
+        self._ended_reason = reason
         return Finished(state=current, unknown_episodes=tuple(self._unknown_episodes))
 
     def act_guard(self, run: RunState, current: StateName) -> None:
@@ -617,35 +642,18 @@ class Core:
                 "actions without an observed transition",
             )
 
-    def act_decision(
-        self, run: RunState, current: StateName, result: Outcome
-    ) -> RunResult | None:
-        """Decide what an ``act()`` outcome means for the execution.
+    def act_decision(self, run: RunState, current: StateName, result: Outcome) -> None:
+        """Record the expectation an ``act()`` outcome names.
 
-        Returning ``None`` from this method means keep cycling. A
-        :class:`Paused` is a declared handoff pause the loop may
-        still resolve through its callback before recording it with
-        :meth:`pause`. An ``act()`` outcome of ``None`` means nothing
-        is expected. ``Stay`` is exact sugar for expecting the
-        current state.
+        An outcome of ``None`` means nothing is expected. ``Stay`` is
+        exact sugar for expecting the current state. An outcome is
+        never a command: only observation ends or pauses the
+        execution.
         """
-        state = self.states[current]
         if result is None:
             run.expected = None
             run.expected_from = None
-            return None
-        if isinstance(result, Done):
-            if state.handoff:
-                return Paused(
-                    state=current,
-                    need=state.need,
-                    unknown_episodes=tuple(self._unknown_episodes),
-                )
-            return self._finish(
-                current,
-                f"the execution ended with Done in state {current!r}, "
-                "which is not a handoff state",
-            )
+            return
         if isinstance(result, Stay):
             result = Expect(current)
         if isinstance(result, Expect):
@@ -673,16 +681,15 @@ class Core:
             # observed in lenient mode.
             if current in result.targets:
                 self._expected_edges.add((current, current))
-            return None
+            return
         raise TypeError(
             f"act() in state {current!r} returned {result!r}: "
-            "expected Expect, Stay, Done, or None"
+            "expected Expect, Stay, or None"
         )
 
     def pause(self, paused: Paused) -> Paused:
-        """Record an unresolved handoff pause for a later resume."""
+        """Record an unresolved handoff pause for a later ``run()``."""
         self._paused_handoff = paused.state
-        self._resume_blocked_reason = "the execution is paused"
         return paused
 
     def handoff_resolved(self, run: RunState) -> None:
@@ -696,14 +703,12 @@ class Core:
         run.acts = {}
 
     def fail(self, exc: BaseException) -> None:
-        """Record a terminal failure so resume is refused."""
+        """Record a terminal failure so the execution never continues."""
         self._paused_handoff = None
         if isinstance(exc, Anomaly):
-            self._resume_blocked_reason = f"the execution ended in anomaly {exc.kind!r}"
+            self._ended_reason = f"the execution ended in anomaly {exc.kind!r}"
         else:
-            self._resume_blocked_reason = (
-                f"the execution ended with {type(exc).__name__}"
-            )
+            self._ended_reason = f"the execution ended with {type(exc).__name__}"
 
     def edges(
         self,

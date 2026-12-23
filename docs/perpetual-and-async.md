@@ -22,15 +22,17 @@ class Idle(State):
         return Stay()
 
 
-machine = Machine("watch", states=[Idle()], perpetual=True, max_acts_per_state=None)
 ctx = {"ticks": 0}
-result = machine.run(
-    None,
-    ctx,
+machine = Machine(
+    "watch",
+    states=[Idle()],
+    perpetual=True,
+    max_acts_per_state=None,
     poll=0,
     max_cycles=None,
     should_stop=lambda: ctx["ticks"] >= 3,
 )
+result = machine.run(None, ctx)
 print(result.state, ctx["ticks"])
 ```
 
@@ -39,7 +41,7 @@ print(result.state, ctx["ticks"])
   turn off explicitly: `timeout = None`, `max_acts_per_state=None`,
   `max_cycles=None`. Perpetual alone disables nothing.
 - `should_stop` is checked after observation, before `act()`. The
-  run ends cleanly, or on `Done()`.
+  run ends cleanly there, or when a final state is observed.
 - Still one run. To watch again after stopping, build a fresh
   machine.
 
@@ -76,8 +78,8 @@ class Ready(AsyncState):
 
 
 async def main():
-    machine = AsyncMachine("demo", states=[Loading(), Ready()])
-    result = await machine.run({"screen": "loading"}, ctx={}, poll=0)
+    machine = AsyncMachine("demo", states=[Loading(), Ready()], poll=0)
+    result = await machine.run({"screen": "loading"}, ctx={})
     print(result.state)
 
 

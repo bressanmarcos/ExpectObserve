@@ -15,7 +15,7 @@ from expect_observe import Evidence, Expect, Machine, State, Stay
 def main() -> None:
     """Run one clean cycle on a fake robot and print the outcome."""
     robot = FakeRobot()
-    print(build_machine().run(robot, ctx={}, poll=0).state)
+    print(build_machine().run(robot, ctx={}).state)
     print(robot.commands)
 
 
@@ -25,6 +25,7 @@ def build_machine() -> Machine:
         "vacuum_supervisor",
         states=[Docked(), Cleaning(), Returning(), Charging(), Stuck()],
         mode="strict",
+        poll=0,
     )
 
 
@@ -125,15 +126,10 @@ class Stuck(State):
     label = "Stuck"
     checks = ("error flag set",)
     handoff = True
-    need = "human to clear the error flag"
 
     def detect(self, robot: FakeRobot) -> Evidence:
         """Match while the error flag is set."""
         return {"error flag set": robot.error}
-
-    def act(self, robot: FakeRobot, ctx: dict[str, Any]) -> Stay:
-        """Wait in place for the human."""
-        return Stay()
 
 
 class FakeRobot:

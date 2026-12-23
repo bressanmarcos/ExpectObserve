@@ -33,7 +33,7 @@ class Runtime:
             this is the expectation that was active entering the
             cycle, before the current outcome replaces it.
         cycle: Cycle number within this stretch of the execution, from 1.
-            A resumed stretch counts from 1 again.
+            A continued handoff pause counts from 1 again.
         acts_in_state: Actions started in the current continuous
             stay in ``state``. In ``act()`` the current action is
             included, since its budget is already consumed. In

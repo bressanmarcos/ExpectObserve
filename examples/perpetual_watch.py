@@ -10,33 +10,33 @@ watch is still a single run: one long ``run()`` bounded by
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from expect_observe import Evidence, Expect, Machine, State, Stay
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def main() -> None:
     """Serve the queued jobs, then stop from the resting state."""
-    machine = build_machine()
     ctx: dict[str, Any] = {"jobs": ["first", "second"], "served": [], "drained": False}
-    stopped_in = machine.run(
-        FakePage(),
-        ctx,
-        poll=0,
-        max_cycles=None,
-        should_stop=lambda: ctx["drained"],
-    )
+    machine = build_machine(should_stop=lambda: ctx["drained"])
+    stopped_in = machine.run(FakePage(), ctx)
     print(stopped_in.state)
     print(ctx["served"])
 
 
-def build_machine() -> Machine:
+def build_machine(should_stop: Callable[[], bool]) -> Machine:
     """Build the watch machine: idle rests, serving works one job."""
     return Machine(
         "watch",
         states=[Idle(), Serving()],
         perpetual=True,
         max_acts_per_state=None,
+        poll=0,
+        max_cycles=None,
+        should_stop=should_stop,
     )
 
 

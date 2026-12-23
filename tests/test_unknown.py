@@ -12,7 +12,6 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
-    Done,
     Expect,
     Finished,
     Machine,
@@ -53,13 +52,16 @@ def sequence_sleep(world: list[str], values: list[str]):
 
 def test_within_grace_warns_once_and_resumes(caplog) -> None:
     world = ["login"]
-    machine = Machine("demo", states=[Login(), Hub()])
+    machine = Machine(
+        "demo",
+        states=[Login(), Hub()],
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "loading", "hub"]),
+    )
     with caplog.at_level(logging.WARNING, logger="expect_observe"):
         result = machine.run(
             world,
             None,
-            poll=0,
-            sleep=sequence_sleep(world, ["loading", "loading", "hub"]),
         )
     assert isinstance(result, Finished)
     assert result.state == "hub"
@@ -88,13 +90,16 @@ def test_within_grace_warns_once_and_resumes(caplog) -> None:
 def test_callback_once_per_episode_and_candidate_resets() -> None:
     world = ["login"]
     seen: list[UnknownState] = []
-    machine = Machine("demo", states=[Login(), Hub()])
+    machine = Machine(
+        "demo",
+        states=[Login(), Hub()],
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "login", "loading", "loading", "hub"]),
+    )
     machine.on_unknown(seen.append)
     result = machine.run(
         world,
         None,
-        poll=0,
-        sleep=sequence_sleep(world, ["loading", "login", "loading", "loading", "hub"]),
     )
     assert [u.cycles for u in seen] == [1, 1]
     assert isinstance(result, Finished)
@@ -104,14 +109,18 @@ def test_callback_once_per_episode_and_candidate_resets() -> None:
 def test_beyond_grace_raises_unknown_with_evidence() -> None:
     world = ["login"]
     seen: list[UnknownState] = []
-    machine = Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=2)
+    machine = Machine(
+        "demo",
+        states=[Login(), Hub()],
+        unknown_grace_cycles=2,
+        poll=0,
+        sleep=sequence_sleep(world, ["loading"] * 5),
+    )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_unknown(seen.append)
         machine.run(
             world,
             None,
-            poll=0,
-            sleep=sequence_sleep(world, ["loading"] * 5),
         )
     assert excinfo.value.kind == "unknown"
     assert "unknown cycle 3 of 2 grace cycles" in excinfo.value.detail
@@ -121,41 +130,46 @@ def test_beyond_grace_raises_unknown_with_evidence() -> None:
 
 def test_zero_grace_raises_on_first_unknown() -> None:
     world = ["nowhere"]
-    machine = Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=0)
+    machine = Machine(
+        "demo",
+        states=[Login(), Hub()],
+        unknown_grace_cycles=0,
+        poll=0,
+        sleep=lambda _: None,
+    )
     with pytest.raises(Anomaly) as excinfo:
-        machine.run(world, None, poll=0, sleep=lambda _: None)
+        machine.run(world, None)
     assert excinfo.value.kind == "unknown"
     assert "unknown cycle 1 of 0 grace cycles" in excinfo.value.detail
 
 
 def test_negative_grace_refused() -> None:
     with pytest.raises(ValueError, match="unknown_grace_cycles"):
-        Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=-1)
+        Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=-1, poll=0)
 
 
 def test_paused_carries_episode_summary() -> None:
     class Gate(State):
         name = "gate"
         handoff = True
-        need = "one-time code"
         transitions = {"hub": ""}
 
         def detect(self, world: list[str]) -> bool:
             return world[0] == "gate"
 
-        def act(self, world: list[str], ctx: Any) -> Done:
-            return Done()
-
     world = ["login"]
     login = Login()
     login.transitions = {"gate": "submit"}
-    machine = Machine("demo", states=[login, Gate(), Hub()])
+    machine = Machine(
+        "demo",
+        states=[login, Gate(), Hub()],
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "gate"]),
+    )
     machine.on_unknown(lambda unknown: None)
     result = machine.run(
         world,
         None,
-        poll=0,
-        sleep=sequence_sleep(world, ["loading", "gate"]),
     )
     assert isinstance(result, Paused)
     assert [e.cycles for e in result.unknown_episodes] == [1]
@@ -164,20 +178,24 @@ def test_paused_carries_episode_summary() -> None:
 def test_episode_in_store_draws_dashed_unknown_node(tmp_path) -> None:
     store = tmp_path / "observed.json"
     world = ["login"]
-    machine = Machine("demo", states=[Login(), Hub()], store=store)
+    machine = Machine(
+        "demo",
+        states=[Login(), Hub()],
+        store=store,
+        poll=0,
+        sleep=sequence_sleep(world, ["loading", "hub"]),
+    )
     machine.on_unknown(lambda unknown: None)
     machine.run(
         world,
         None,
-        poll=0,
-        sleep=sequence_sleep(world, ["loading", "hub"]),
     )
     assert "unknown_observed" in machine.to_mermaid()
     assert "-.->" in machine.to_mermaid()
     assert 'label="unknown (observed)"' in machine.to_dot()
     assert "Unknown (observed)" in machine.to_svg()
     assert "stroke-dasharray" in machine.to_svg()
-    recreated = Machine("demo", states=[Login(), Hub()], store=store)
+    recreated = Machine("demo", states=[Login(), Hub()], store=store, poll=0)
     assert "unknown_observed" in recreated.to_mermaid()
 
 
@@ -217,14 +235,17 @@ def test_async_within_grace_callback_once_and_summary() -> None:
     async def on_unknown(unknown: UnknownState) -> None:
         seen.append(unknown)
 
-    machine = AsyncMachine("demo", states=[AsyncLogin(), AsyncHub()])
+    machine = AsyncMachine(
+        "demo",
+        states=[AsyncLogin(), AsyncHub()],
+        poll=0,
+        sleep=async_sequence_sleep(world, ["loading", "loading", "hub"]),
+    )
     machine.on_unknown(on_unknown)
     result = asyncio.run(
         machine.run(
             world,
             None,
-            poll=0,
-            sleep=async_sequence_sleep(world, ["loading", "loading", "hub"]),
         )
     )
     assert isinstance(result, Finished)
@@ -237,7 +258,11 @@ def test_async_within_grace_callback_once_and_summary() -> None:
 def test_async_beyond_grace_and_zero_raise() -> None:
     world = ["login"]
     machine = AsyncMachine(
-        "demo", states=[AsyncLogin(), AsyncHub()], unknown_grace_cycles=1
+        "demo",
+        states=[AsyncLogin(), AsyncHub()],
+        unknown_grace_cycles=1,
+        poll=0,
+        sleep=async_sequence_sleep(world, ["loading"] * 4),
     )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_unknown(lambda unknown: asyncio.sleep(0))
@@ -245,18 +270,18 @@ def test_async_beyond_grace_and_zero_raise() -> None:
             machine.run(
                 world,
                 None,
-                poll=0,
-                sleep=async_sequence_sleep(world, ["loading"] * 4),
             )
         )
     assert excinfo.value.kind == "unknown"
 
     zero = AsyncMachine(
-        "demo", states=[AsyncLogin(), AsyncHub()], unknown_grace_cycles=0
+        "demo",
+        states=[AsyncLogin(), AsyncHub()],
+        unknown_grace_cycles=0,
+        poll=0,
+        sleep=lambda _: asyncio.sleep(0),
     )
     with pytest.raises(Anomaly) as excinfo:
-        asyncio.run(
-            zero.run(["nowhere"], None, poll=0, sleep=lambda _: asyncio.sleep(0))
-        )
+        asyncio.run(zero.run(["nowhere"], None))
     assert excinfo.value.kind == "unknown"
     assert "unknown cycle 1 of 0 grace cycles" in excinfo.value.detail

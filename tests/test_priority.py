@@ -54,18 +54,18 @@ class Done(State):
 
 def test_higher_priority_wins_over_state_matching_beside_it() -> None:
     """Both detects match; higher priority is the observed state."""
-    machine = Machine("job", states=[Working(), HigherPriority(), Done()])
+    machine = Machine("job", states=[Working(), HigherPriority(), Done()], poll=0)
     world = {"phase": "working", "interrupt": True}
     assert machine.matched(world) == ["working", "higher_priority"]
     assert machine.observe(world) == "higher_priority"
-    result = machine.run(world, ctx={}, poll=0)
+    result = machine.run(world, ctx={})
     assert result.state == "done"
     assert world["interrupt"] is False
 
 
 def test_priority_wins_before_history_and_expectation() -> None:
     """Expectation does not keep higher priority from interrupting."""
-    machine = Machine("job", states=[Working(), HigherPriority(), Done()])
+    machine = Machine("job", states=[Working(), HigherPriority(), Done()], poll=0)
     world = {"phase": "working", "interrupt": True}
     observed = machine.observe(world, last="working", expected="working")
     assert observed == "higher_priority"
@@ -79,7 +79,7 @@ def test_higher_priority_wins_and_equal_priority_stays_ambiguous() -> None:
         priority = 20
 
     machine = Machine(
-        "job", states=[Working(), HigherPriority(), HighestPriority(), Done()]
+        "job", states=[Working(), HigherPriority(), HighestPriority(), Done()], poll=0
     )
     world = {"phase": "working", "interrupt": True}
     assert machine.observe(world) == "highest_priority"
@@ -87,7 +87,9 @@ def test_higher_priority_wins_and_equal_priority_stays_ambiguous() -> None:
     class EqualPriority(HigherPriority):
         name = "equal_priority"
 
-    tied = Machine("job", states=[Working(), HigherPriority(), EqualPriority(), Done()])
+    tied = Machine(
+        "job", states=[Working(), HigherPriority(), EqualPriority(), Done()], poll=0
+    )
     with pytest.raises(Anomaly) as raised:
         tied.observe(world)
     assert raised.value.kind == "ambiguous"
@@ -106,10 +108,10 @@ def test_strict_needs_no_edge_across_priority() -> None:
             return Expect("done")
 
     machine = Machine(
-        "job", states=[StrictWorking(), HigherPriority(), Done()], mode="strict"
+        "job", states=[StrictWorking(), HigherPriority(), Done()], mode="strict", poll=0
     )
     world = {"phase": "working", "interrupt": False, "interrupt_shown": False}
-    result = machine.run(world, ctx={}, poll=0)
+    result = machine.run(world, ctx={})
     assert result.state == "done"
     declared, dynamic = machine.edges()
     assert ("working", "higher_priority") not in declared | dynamic
@@ -125,10 +127,13 @@ def test_strict_higher_priority_expecting_return_needs_no_edge() -> None:
             return Expect("working")
 
     machine = Machine(
-        "job", states=[Working(), ReturningHigherPriority(), Done()], mode="strict"
+        "job",
+        states=[Working(), ReturningHigherPriority(), Done()],
+        mode="strict",
+        poll=0,
     )
     world = {"phase": "working", "interrupt": True}
-    assert machine.run(world, ctx={}, poll=0).state == "done"
+    assert machine.run(world, ctx={}).state == "done"
 
 
 def test_strict_expecting_higher_priority_needs_no_edge() -> None:
@@ -142,16 +147,19 @@ def test_strict_expecting_higher_priority_needs_no_edge() -> None:
             return Expect("done")
 
     machine = Machine(
-        "job", states=[ExpectingWorking(), HigherPriority(), Done()], mode="strict"
+        "job",
+        states=[ExpectingWorking(), HigherPriority(), Done()],
+        mode="strict",
+        poll=0,
     )
     world = {"phase": "working", "interrupt": True}
-    assert machine.run(world, ctx={}, poll=0).state == "done"
+    assert machine.run(world, ctx={}).state == "done"
 
 
 def test_diagrams_draw_higher_priority_as_dashed_side_node() -> None:
     """No edge to every state; the priority is named in each format."""
-    machine = Machine("job", states=[Working(), HigherPriority(), Done()])
-    machine.run({"phase": "working", "interrupt": True}, ctx={}, poll=0)
+    machine = Machine("job", states=[Working(), HigherPriority(), Done()], poll=0)
+    machine.run({"phase": "working", "interrupt": True}, ctx={})
 
     mermaid = machine.to_mermaid()
     assert "class higher_priority priority" in mermaid
@@ -179,7 +187,7 @@ def test_invalid_priority_is_rejected_at_construction(bad: Any) -> None:
         priority = bad
 
     with pytest.raises(ValueError, match="priority must be an integer"):
-        Machine("job", states=[Working(), InvalidPriority(), Done()])
+        Machine("job", states=[Working(), InvalidPriority(), Done()], poll=0)
 
 
 def test_negative_priority_loses_to_the_default() -> None:
@@ -189,7 +197,7 @@ def test_negative_priority_loses_to_the_default() -> None:
         name = "background"
         priority = -1
 
-    machine = Machine("job", states=[Background(), Working(), Done()])
+    machine = Machine("job", states=[Background(), Working(), Done()], poll=0)
     world = {"phase": "working", "interrupt": False}
     assert machine.observe(world) == "working"
 
@@ -210,10 +218,11 @@ def test_shifting_every_priority_changes_nothing() -> None:
         "job",
         states=[ShiftedWorking(), ShiftedHigherPriority(), ShiftedDone()],
         mode="strict",
+        poll=0,
     )
     world = {"phase": "working", "interrupt": True}
     assert machine.observe(world) == "higher_priority"
-    assert machine.run(world, ctx={}, poll=0).state == "done"
+    assert machine.run(world, ctx={}).state == "done"
     declared, dynamic = machine.edges()
     assert ("working", "higher_priority") not in declared | dynamic
     assert ("higher_priority", "working") not in declared | dynamic
@@ -245,10 +254,11 @@ def test_strict_equal_priority_still_needs_a_declared_edge() -> None:
         "job",
         states=[Working(), JumpingHigherPriority(), Surprise(), Done()],
         mode="strict",
+        poll=0,
     )
     world = {"phase": "working", "interrupt": True}
     with pytest.raises(Anomaly) as raised:
-        machine.run(world, ctx={}, poll=0)
+        machine.run(world, ctx={})
     assert raised.value.kind == "undeclared"
 
 
@@ -288,8 +298,9 @@ def test_async_higher_priority_wins_the_tie() -> None:
         "job",
         states=[AsyncWorking(), AsyncHigherPriority(), AsyncDone()],
         mode="strict",
+        poll=0,
     )
     world = {"phase": "working", "interrupt": True}
-    result = asyncio.run(machine.run(world, ctx={}, poll=0))
+    result = asyncio.run(machine.run(world, ctx={}))
     assert result.state == "done"
     assert world["interrupt"] is False

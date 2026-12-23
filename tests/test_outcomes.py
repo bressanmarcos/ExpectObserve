@@ -22,13 +22,11 @@ def outcome_state(
     outcome: Outcome,
     *,
     transitions: dict[str, str] | None = None,
-    final: bool = False,
 ) -> type[State]:
     """Build a state matching its name in the world dict."""
 
     class OutcomeState(State):
         name = state_name
-        final = False
 
         def detect(self, world: dict[str, str]) -> bool:
             return world["screen"] == state_name
@@ -38,13 +36,20 @@ def outcome_state(
             return outcome
 
     OutcomeState.transitions = transitions or {}
-    OutcomeState.final = final
     return OutcomeState
 
 
 def final_state(state_name: str) -> type[State]:
     """Build a final state matching its name in the world dict."""
-    return outcome_state(state_name, None, final=True)
+
+    class FinalState(State):
+        name = state_name
+        final = True
+
+        def detect(self, world: dict[str, str]) -> bool:
+            return world["screen"] == state_name
+
+    return FinalState
 
 
 def run_machine(
@@ -64,8 +69,9 @@ def run_machine(
             final_state("surprise")(),
         ],
         mode=cast("Any", mode),
+        poll=0,
     )
-    machine.run({"screen": "start"}, ctx={"next": next_screen}, poll=0)
+    machine.run({"screen": "start"}, ctx={"next": next_screen})
     return machine
 
 
@@ -119,8 +125,8 @@ def test_stay_tie_break_favors_current_state() -> None:
         def detect(self, world: dict[str, bool]) -> bool:
             return world["ready"]
 
-    machine = Machine("stay", states=[Waiting(), Ready()], mode="strict")
-    result = machine.run({"waiting": True, "ready": False}, ctx={"cycles": 1}, poll=0)
+    machine = Machine("stay", states=[Waiting(), Ready()], mode="strict", poll=0)
+    result = machine.run({"waiting": True, "ready": False}, ctx={"cycles": 1})
     assert result.state == "ready"
 
 
@@ -183,7 +189,7 @@ def test_lenient_records_dynamic_and_follows() -> None:
 
 def test_invalid_outcome_is_type_error() -> None:
     """Anything outside the outcome set is a programming error."""
-    with pytest.raises(TypeError, match="Expect, Stay, Done, or None"):
+    with pytest.raises(TypeError, match="Expect, Stay, or None"):
         run_machine(cast("Any", "inbox"), "inbox")
 
 
@@ -216,7 +222,7 @@ def test_async_none_and_multi_expect() -> None:
             return world["screen"] == "inbox"
 
     machine = AsyncMachine(
-        "async-outcomes", states=[Start(), Inbox(), Error()], mode="strict"
+        "async-outcomes", states=[Start(), Inbox(), Error()], mode="strict", poll=0
     )
-    result = asyncio.run(machine.run({"screen": "start"}, ctx={}, poll=0))
+    result = asyncio.run(machine.run({"screen": "start"}, ctx={}))
     assert result.state == "error"

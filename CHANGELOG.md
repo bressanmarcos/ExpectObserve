@@ -6,6 +6,61 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`
+  starts the execution, and calling it again continues it past a
+  handoff pause, with the same fresh budgets, clocks, and cycle
+  numbering `resume()` gave. Once the execution ended, `run()`
+  raises `MachineAlreadyRan`, whose message says how it ended.
+
+- Breaking: `poll`, `max_cycles`, `should_stop`, `sleep`, and
+  `dashboard` move from `run()` to the `Machine` and `AsyncMachine`
+  constructors, which validate them, and are readable as
+  attributes. `run(world, ctx)` takes nothing else. `max_cycles`
+  now caps the whole execution: cycles before a handoff pause,
+  after it, and across steps all count toward the same budget.
+
+- `machine.step(world, ctx)`, on `Machine` and `AsyncMachine`,
+  runs the execution step by step for debugging: each call
+  finishes what the previous one left, then observes until a
+  state is confirmed and stops right before its `act()`. It
+  returns `None` between steps, and `Finished` or `Paused` as
+  `run()` does. `only_valid_states=False` also stops at unknown
+  observations and before an anomaly raises. `run()` continues a
+  stepped execution, and either call continues a handoff pause.
+
+- Breaking: only observation ends or pauses an execution. `Done`
+  is gone: `act()` returns `Expect`, `Stay`, or `None`, and the
+  default `act()` returns `None`. Observing a `handoff` state now
+  pauses the execution before any action, the way observing a
+  `final` state ends it. A `final` or `handoff` state that defines
+  `act()`, or a state that is both, raises `ValueError` when the
+  machine is built.
+
+- Breaking: `need` is gone, from states and from `Paused`, which
+  is now `Paused(state, unknown_episodes)`. The handoff state's
+  name and `label` say what is missing.
+
+  To migrate a handoff state whose `act()` returned `Done()` while
+  an input was missing, split it in two: the handoff state, whose
+  detector also checks that the input is missing in the context,
+  for example `detect(self, page, ctx)`, and a sibling state that
+  matches once the input is there and acts on it. Continuing the
+  pause observes again and finds the sibling. To end an execution
+  from `act()`, change the world so a final state matches and
+  return `Expect` with it. See [Pause for a human](docs/handoff.md),
+  which also covers pausing on a program decision.
+
+- `Machine[W, C]` and `AsyncMachine[W, C]` are generic over the
+  world and context types, inferred from states declared as
+  `State[W, C]` or `AsyncState[W, C]`, so a type checker rejects
+  `run()`, `step()`, `observe()`, or `matched()` called with the
+  wrong world or context.
+
+- Breaking: `machine.validate()` is gone. Construction validates
+  the definition, and `run()`, `step()`, and `snapshot()` validate
+  it again before using it, so a definition mutated by hand still
+  raises `ValueError` there.
+
 ## [0.7.0]
 
 - Breaking: machines are observable. `run()` and `resume()` no

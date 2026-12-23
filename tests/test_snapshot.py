@@ -28,11 +28,18 @@ class Form(State):
         return True
 
 
+class Review(State):
+    name = "review"
+    handoff = True
+    transitions = {"sent": "approved"}
+
+    def detect(self, world):
+        return False
+
+
 class Sent(State):
     name = "sent"
     final = True
-    handoff = True
-    need = "receipt"
 
     def detect(self, world):
         return False
@@ -41,9 +48,10 @@ class Sent(State):
 def make_machine() -> Machine:
     return Machine(
         "signup",
-        states=[Form(), Sent()],
+        states=[Form(), Review(), Sent()],
         mode="strict",
         near_miss_max_missing=2,
+        poll=0,
     )
 
 
@@ -64,17 +72,26 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
                 handoff=False,
             ),
             StateSnapshot(
+                name="review",
+                label="",
+                checks=(),
+                priority=0,
+                final=False,
+                handoff=True,
+            ),
+            StateSnapshot(
                 name="sent",
                 label="",
                 checks=(),
                 priority=0,
                 final=True,
-                handoff=True,
+                handoff=False,
             ),
         ),
         transitions=(
             TransitionSnapshot(source="form", target="sent", label="submit"),
             TransitionSnapshot(source="form", target="*", label="close"),
+            TransitionSnapshot(source="review", target="sent", label="approved"),
         ),
     )
 
@@ -95,7 +112,7 @@ def test_snapshot_does_not_follow_later_mutation() -> None:
     machine.states["form"].label = "Changed"
     machine.states["form"].transitions = {}
     assert snapshot.states[0].label == "Signup form"
-    assert len(snapshot.transitions) == 2
+    assert len(snapshot.transitions) == 3
 
 
 def test_snapshot_rejects_mutated_incoherent_definition() -> None:
@@ -114,7 +131,7 @@ def test_async_machine_snapshot_is_the_same_value() -> None:
         name = "ready"
         final = True
 
-    snapshot = AsyncMachine("demo", states=[Loading(), Ready()]).snapshot()
+    snapshot = AsyncMachine("demo", states=[Loading(), Ready()], poll=0).snapshot()
     assert [state.name for state in snapshot.states] == ["loading", "ready"]
     assert snapshot.transitions == (
         TransitionSnapshot(source="loading", target="ready", label=""),

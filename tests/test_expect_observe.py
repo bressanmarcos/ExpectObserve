@@ -2,7 +2,7 @@
 
 import pytest
 
-from expect_observe import Anomaly, Done, Expect, Finished, Machine, Mode, State
+from expect_observe import Anomaly, Expect, Finished, Machine, Mode, State
 
 
 class FakePage:
@@ -82,12 +82,12 @@ class After(State):
 
 
 def build(mode: Mode = "lenient") -> Machine:
-    return Machine("demo", states=[A(), B(), C()], mode=mode)
+    return Machine("demo", states=[A(), B(), C()], mode=mode, poll=0)
 
 
 def test_run_confirms_each_state() -> None:
     m = build()
-    assert m.run(FakePage("a"), ctx=None, poll=0) == Finished("c")
+    assert m.run(FakePage("a"), ctx=None) == Finished("c")
     assert ("a", "b") in m.observed
     assert ("b", "c") in m.observed
 
@@ -128,25 +128,25 @@ def test_observe_unknown_and_ambiguous_are_anomalies() -> None:
 
 
 def test_dynamic_transition_recorded_and_drawn() -> None:
-    m = Machine("dyn", states=[X(), Y()], mode="lenient")
-    m.run(FakePage("x"), ctx=None, poll=0)
+    m = Machine("dyn", states=[X(), Y()], mode="lenient", poll=0)
+    m.run(FakePage("x"), ctx=None)
     assert m.observed[("x", "y")]["dynamic"]
     assert "x --> y : dynamic" in m.to_mermaid()
     assert "style=dashed" in m.to_dot()
 
 
 def test_strict_rejects_undeclared() -> None:
-    m = Machine("strict", states=[X(), Y()], mode="strict")
+    m = Machine("strict", states=[X(), Y()], mode="strict", poll=0)
     with pytest.raises(Anomaly):
-        m.run(FakePage("x"), ctx=None, poll=0)
+        m.run(FakePage("x"), ctx=None)
 
 
 def test_detect_with_ctx_is_mealy() -> None:
     # Same page, different state depending on the history in ctx.
-    m = Machine("mealy", states=[Before(), After()])
+    m = Machine("mealy", states=[Before(), After()], poll=0)
     page = FakePage("screen")
     assert m.matched(page, {"done": False}) == ["before"]
-    assert m.run(page, {"done": False}, poll=0) == Finished("after")
+    assert m.run(page, {"done": False}) == Finished("after")
 
 
 def test_diagram_from_code() -> None:
@@ -157,7 +157,7 @@ def test_diagram_from_code() -> None:
     assert "<svg" in m.to_svg()
 
 
-def test_base_state_defaults_never_match_and_finish() -> None:
+def test_base_state_defaults_never_match_and_expect_nothing() -> None:
     state = State()
     assert state.detect(FakePage("a")) is False
-    assert isinstance(state.act(FakePage("a"), None), Done)
+    assert state.act(FakePage("a"), None) is None

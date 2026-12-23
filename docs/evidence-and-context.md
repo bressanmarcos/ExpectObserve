@@ -35,9 +35,9 @@ class Ready(State):
         }
 
 
-machine = Machine("demo", states=[Loading(), Ready()])
+machine = Machine("demo", states=[Loading(), Ready()], poll=0)
 page = {"spinner": True, "content": False}
-print(machine.run(page, ctx={}, poll=0).state)
+print(machine.run(page, ctx={}).state)
 print(machine.evidence)
 ```
 
@@ -88,9 +88,9 @@ class Sent(State):
         return "baseline" in ctx and page["messages"] > ctx["baseline"]
 
 
-machine = Machine("send", states=[Form(), Sent()])
+machine = Machine("send", states=[Form(), Sent()], poll=0)
 page = {"screen": "form", "messages": 3}
-print(machine.run(page, ctx={}, poll=0).state)
+print(machine.run(page, ctx={}).state)
 ```
 
 Two things to notice:
@@ -98,7 +98,9 @@ Two things to notice:
 - `detect(page, ctx=None)` also reads the context. The page alone
   cannot prove this send landed. The count against the baseline can.
 - A typed dataclass as `ctx` keeps the fields honest. A dict works
-  for examples.
+  for examples. Parametrize the states, `State[Page, Ctx]`, and the
+  machine built from them is a `Machine[Page, Ctx]`: a type checker
+  then rejects `run()` with the wrong world or context.
 
 ## Dependencies through self
 
@@ -120,8 +122,8 @@ class Hot(State):
         return sensor["celsius"] >= self.threshold
 
 
-machine = Machine("oven", states=[Hot(threshold=180)])
-print(machine.run({"celsius": 200}, ctx={}, poll=0).state)
+machine = Machine("oven", states=[Hot(threshold=180)], poll=0)
+print(machine.run({"celsius": 200}, ctx={}).state)
 ```
 
 Full example:
@@ -177,9 +179,9 @@ class Inbox(State):
         return page["screen"] == "inbox"
 
 
-machine = Machine("popup", states=[Login(), Banner(), Inbox()], mode="strict")
+machine = Machine("popup", states=[Login(), Banner(), Inbox()], mode="strict", poll=0)
 page = {"screen": "login", "banner": False, "banner_shown": False}
-print(machine.run(page, ctx={}, poll=0).state)
+print(machine.run(page, ctx={}).state)
 ```
 
 The banner declares `transitions = {"*": "close"}`: generic
@@ -239,7 +241,7 @@ the action.
 
 Every `on_*` method works the same way. It returns the function
 that unsubscribes the callback, and the subscription stays on the
-machine across `run()` and `resume()` until then. Subscribers are
+machine across calls until then. Subscribers are
 called in registration order. By default an exception from one is
 logged on the `expect_observe` logger and the run goes on. Pass
 `suppress=False` to make it stop the run instead: every
@@ -292,9 +294,9 @@ def write_cycle(cycle):
     journal.write(json.dumps(asdict(cycle)) + "\n")
 
 
-machine = Machine("demo", states=[Form(), Sent()])
+machine = Machine("demo", states=[Form(), Sent()], poll=0)
 machine.on_cycle(write_cycle)
-machine.run({"stage": "form"}, ctx={}, poll=0)
+machine.run({"stage": "form"}, ctx={})
 print([json.loads(line)["observed"] for line in journal.getvalue().splitlines()])
 print([json.loads(line)["outcome"] for line in journal.getvalue().splitlines()])
 ```
@@ -310,7 +312,8 @@ log by construction.
 Its fields:
 
 - `machine`, `cycle`: which machine, and the turn number in this
-  stretch of the execution, from 1. `resume()` renumbers.
+  stretch of the execution, from 1. Continuing a handoff pause
+  renumbers.
 - `observed`: the confirmed state, or `None` when none was
   confirmed, as on an unknown or ambiguous turn.
 - `matched`: every state whose `detect()` matched, before

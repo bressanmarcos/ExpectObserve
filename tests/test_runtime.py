@@ -9,7 +9,6 @@ from expect_observe import (
     Anomaly,
     AsyncMachine,
     AsyncState,
-    Done,
     Expect,
     Machine,
     NoActiveRun,
@@ -61,8 +60,8 @@ def test_act_reads_previous_and_returns_there() -> None:
             return world["screen"] == "inbox"
 
     world = {"screen": "login", "banner": False, "banner_shown": False}
-    machine = Machine("popup", states=[Login(), Banner(), Inbox()])
-    assert machine.run(world, ctx={}, poll=0).state == "inbox"
+    machine = Machine("popup", states=[Login(), Banner(), Inbox()], poll=0)
+    assert machine.run(world, ctx={}).state == "inbox"
     assert len(seen) == 1
     runtime = seen[0]
     assert runtime.state == "banner"
@@ -96,8 +95,8 @@ def test_detect_reads_runtime() -> None:
             seen.append(get_runtime())
             return world["screen"] == "done"
 
-    machine = Machine("detect", states=[Start(), DoneState()])
-    assert machine.run({"screen": "start"}, ctx={}, poll=0).state == "done"
+    machine = Machine("detect", states=[Start(), DoneState()], poll=0)
+    assert machine.run({"screen": "start"}, ctx={}).state == "done"
     first, second = seen[0], seen[-1]
     assert (first.state, first.previous, first.expected, first.cycle) == (
         "done",
@@ -139,8 +138,8 @@ def test_acts_and_cycle_advance_while_staying() -> None:
         def detect(self, world):
             return world["ready"]
 
-    machine = Machine("waiting", states=[Waiting(), DoneState()])
-    machine.run({"ready": False}, ctx={}, poll=0)
+    machine = Machine("waiting", states=[Waiting(), DoneState()], poll=0)
+    machine.run({"ready": False}, ctx={})
     assert [r.acts_in_state for r in seen] == [1, 2]
     assert [r.cycle for r in seen] == [1, 2]
     assert seen[0].expected == ()
@@ -186,9 +185,9 @@ def test_reset_after_act_exception() -> None:
         def detect(self, world):
             return False
 
-    machine = Machine("boom", states=[Boom(), DoneState()])
+    machine = Machine("boom", states=[Boom(), DoneState()], poll=0)
     with pytest.raises(RuntimeError, match="boom"):
-        machine.run({}, ctx={}, poll=0)
+        machine.run({}, ctx={})
     with pytest.raises(NoActiveRun):
         get_runtime()
 
@@ -229,9 +228,10 @@ def test_reset_after_anomaly() -> None:
         "rogue",
         states=[Rogue(), DoneState(), Elsewhere()],
         mode="strict",
+        poll=0,
     )
     with pytest.raises(Anomaly) as excinfo:
-        machine.run("start", ctx={}, poll=0)
+        machine.run("start", ctx={})
     assert excinfo.value.kind == "undeclared"
     with pytest.raises(NoActiveRun):
         get_runtime()
@@ -247,7 +247,7 @@ def test_reset_after_unknown_anomaly() -> None:
             return False
 
         def act(self, world, ctx):  # pragma: no cover - never observed
-            return Done()
+            return None
 
     class DoneState(State):
         name = "done"
@@ -256,9 +256,11 @@ def test_reset_after_unknown_anomaly() -> None:
         def detect(self, world):
             return False
 
-    machine = Machine("never", states=[Never(), DoneState()], unknown_grace_cycles=0)
+    machine = Machine(
+        "never", states=[Never(), DoneState()], unknown_grace_cycles=0, poll=0
+    )
     with pytest.raises(Anomaly) as excinfo:
-        machine.run({}, ctx={}, poll=0)
+        machine.run({}, ctx={})
     assert excinfo.value.kind == "unknown"
     with pytest.raises(NoActiveRun):
         get_runtime()
@@ -292,12 +294,12 @@ def test_async_concurrent_machines_are_isolated() -> None:
                 seen[tag].append(get_runtime())
                 return world["screen"] == "done"
 
-        return AsyncMachine(tag, states=[Start(), DoneState()])
+        return AsyncMachine(tag, states=[Start(), DoneState()], poll=0)
 
     async def main() -> None:
         results = await asyncio.gather(
-            build("one").run({"screen": "start"}, ctx={}, poll=0),
-            build("two").run({"screen": "start"}, ctx={}, poll=0),
+            build("one").run({"screen": "start"}, ctx={}),
+            build("two").run({"screen": "start"}, ctx={}),
         )
         assert [r.state for r in results] == ["done_one", "done_two"]
 

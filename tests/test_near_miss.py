@@ -66,9 +66,10 @@ def run_unknown(**machine_kwargs: Any) -> Anomaly:
         states=[LoginForm(), Banner(), Inbox()],
         unknown_grace_cycles=0,
         **machine_kwargs,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        machine.run(world(), ctx={}, poll=0)
+        machine.run(world(), ctx={})
     return raised.value
 
 
@@ -85,9 +86,10 @@ def test_two_missing_need_the_sensitivity_raised() -> None:
         "mail",
         states=[LoginForm(), Inbox()],
         unknown_grace_cycles=0,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        machine.run(world(password=False), ctx={}, poll=0)
+        machine.run(world(password=False), ctx={})
     assert raised.value.near_misses == ()
 
     machine = Machine(
@@ -95,9 +97,10 @@ def test_two_missing_need_the_sensitivity_raised() -> None:
         states=[LoginForm(), Inbox()],
         unknown_grace_cycles=0,
         near_miss_max_missing=2,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        machine.run(world(password=False), ctx={}, poll=0)
+        machine.run(world(password=False), ctx={})
     assert raised.value.near_misses == (
         NearMiss(
             state="login_form",
@@ -112,12 +115,12 @@ def test_nothing_held_is_not_near() -> None:
         states=[LoginForm(), Inbox()],
         unknown_grace_cycles=0,
         near_miss_max_missing=3,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
         machine.run(
             world(email=False, password=False, submit=False),
             ctx={},
-            poll=0,
         )
     assert raised.value.near_misses == ()
 
@@ -141,6 +144,7 @@ def test_invalid_sensitivity_is_refused(value: Any) -> None:
             "mail",
             states=[LoginForm(), Inbox()],
             near_miss_max_missing=value,
+            poll=0,
         )
 
 
@@ -165,9 +169,10 @@ def test_ambiguous_anomaly_carries_near_misses() -> None:
         "mail",
         states=[LoginForm(), Twin(), Almost(), Inbox()],
         unknown_grace_cycles=0,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        machine.run(world(submit=True, inbox=False), ctx={}, poll=0)
+        machine.run(world(submit=True, inbox=False), ctx={})
     # LoginForm and Twin both match and nothing breaks the tie;
     # Almost failed by one check and is named alongside.
     assert raised.value.kind == "ambiguous"
@@ -191,6 +196,7 @@ def test_fewest_missing_reads_first() -> None:
         "mail",
         states=[Farther(), LoginForm(), Inbox()],
         near_miss_max_missing=2,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
         machine.observe(world(password=False, submit=True))
@@ -205,9 +211,10 @@ def test_other_anomalies_carry_no_near_misses() -> None:
         "mail",
         states=[LoginForm(), Inbox()],
         max_acts_per_state=1,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        machine.run(world(submit=True), ctx={}, poll=0)
+        machine.run(world(submit=True), ctx={})
     assert raised.value.kind == "act_budget"
     assert raised.value.near_misses == ()
 
@@ -236,9 +243,10 @@ def test_async_unknown_names_the_near_miss() -> None:
         "mail",
         states=[AsyncLoginForm(), AsyncInbox()],
         unknown_grace_cycles=0,
+        poll=0,
     )
     with pytest.raises(Anomaly) as raised:
-        asyncio.run(machine.run(world(), ctx={}, poll=0))
+        asyncio.run(machine.run(world(), ctx={}))
     assert raised.value.kind == "unknown"
     assert raised.value.near_misses == (
         NearMiss(state="login_form", missing=("submit_visible",)),

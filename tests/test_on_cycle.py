@@ -14,12 +14,11 @@ from expect_observe import (
     AsyncState,
     CallbackFailed,
     Cycle,
-    Done,
     Expect,
     Finished,
     Machine,
+    MachineAlreadyRan,
     Paused,
-    ResumeNotAllowed,
     State,
     Stay,
 )
@@ -47,9 +46,9 @@ class Sent(State):
 
 def test_normal_cycles_report_the_whole_turn() -> None:
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Form(), Sent()])
+    machine = Machine("demo", states=[Form(), Sent()], poll=0)
     machine.on_cycle(cycles.append)
-    result = machine.run({"stage": "form"}, {}, poll=0)
+    result = machine.run({"stage": "form"}, {})
 
     assert isinstance(result, Finished)
     assert [c.cycle for c in cycles] == [1, 2]
@@ -116,9 +115,9 @@ def test_outcome_spellings_distinguish_none_from_no_action() -> None:
             return world["stage"] == "end"
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Tidy(), Wait(), End()])
+    machine = Machine("demo", states=[Tidy(), Wait(), End()], poll=0)
     machine.on_cycle(cycles.append)
-    machine.run({"stage": "tidy"}, {}, poll=0)
+    machine.run({"stage": "tidy"}, {})
     assert [c.outcome for c in cycles] == [
         "none",
         "stay",
@@ -156,15 +155,19 @@ def test_unknown_cycles_and_unknown_anomaly_report() -> None:
         def detect(self, world):
             return world[0] == "sent"
 
-    machine = Machine("demo", states=[StageForm(), StageSent()], unknown_grace_cycles=1)
+    machine = Machine(
+        "demo",
+        states=[StageForm(), StageSent()],
+        unknown_grace_cycles=1,
+        poll=0,
+        sleep=sleep,
+    )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_unknown(on_unknown)
         machine.on_cycle(on_cycle)
         machine.run(
             world,
             {},
-            poll=0,
-            sleep=sleep,
         )
 
     assert excinfo.value.kind == "unknown"
@@ -200,14 +203,13 @@ def test_ambiguous_anomaly_reports_matched_before_on_anomaly() -> None:
         cycles.append(cycle)
         events.append("cycle")
 
-    machine = Machine("demo", states=[Left(), Right()])
+    machine = Machine("demo", states=[Left(), Right()], poll=0)
     with pytest.raises(Anomaly) as excinfo:
         machine.on_anomaly(lambda anomaly: events.append("anomaly"))
         machine.on_cycle(on_cycle)
         machine.run(
             {},
             {},
-            poll=0,
         )
     assert excinfo.value.kind == "ambiguous"
     assert len(cycles) == 1
@@ -236,10 +238,10 @@ def test_guard_anomaly_reports_the_cycle_that_never_acted() -> None:
             return world["stage"] == "end"
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Rest(), End()], max_acts_per_state=1)
+    machine = Machine("demo", states=[Rest(), End()], max_acts_per_state=1, poll=0)
     with pytest.raises(Anomaly) as excinfo:
         machine.on_cycle(cycles.append)
-        machine.run({"stage": "rest"}, {}, poll=0)
+        machine.run({"stage": "rest"}, {})
     assert excinfo.value.kind == "act_budget"
     assert [c.outcome for c in cycles] == ["stay", None]
     assert cycles[1].observed == "rest"
@@ -272,10 +274,12 @@ def test_strict_undeclared_expectation_reports_its_outcome() -> None:
             return world["stage"] == "end"
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Leap(), Elsewhere(), End()], mode="strict")
+    machine = Machine(
+        "demo", states=[Leap(), Elsewhere(), End()], mode="strict", poll=0
+    )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_cycle(cycles.append)
-        machine.run({"stage": "leap"}, {}, poll=0)
+        machine.run({"stage": "leap"}, {})
     assert excinfo.value.kind == "undeclared"
     assert len(cycles) == 1
     assert cycles[0].outcome == "expect:elsewhere"
@@ -294,9 +298,9 @@ def test_raising_detector_leaves_its_type_name_not_its_message() -> None:
             return Expect("sent")
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Broken(), Sent()])
+    machine = Machine("demo", states=[Broken(), Sent()], poll=0)
     machine.on_cycle(cycles.append)
-    result = machine.run({"stage": "sent"}, {}, poll=0)
+    result = machine.run({"stage": "sent"}, {})
     assert isinstance(result, Finished)
     assert cycles[0].detector_errors == {"broken": "ValueError"}
     assert "broken" not in cycles[0].evidence
@@ -332,9 +336,9 @@ def test_reobservation_abort_reports_aborted() -> None:
 
     state = Vanishing()
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[state, End()])
+    machine = Machine("demo", states=[state, End()], poll=0)
     machine.on_cycle(cycles.append)
-    result = machine.run({"stage": "vanishing"}, {}, poll=0)
+    result = machine.run({"stage": "vanishing"}, {})
     assert isinstance(result, Finished)
     assert state.acts == 0
     assert [c.outcome for c in cycles] == ["aborted", None]
@@ -363,10 +367,10 @@ def test_raising_action_and_invalid_outcome_report() -> None:
             return False
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Boom(), End()])
+    machine = Machine("demo", states=[Boom(), End()], poll=0)
     with pytest.raises(RuntimeError, match="action failed"):
         machine.on_cycle(cycles.append)
-        machine.run({}, {}, poll=0)
+        machine.run({}, {})
     assert len(cycles) == 1
     assert cycles[0].outcome is None
     assert cycles[0].act_ms is not None
@@ -376,10 +380,10 @@ def test_raising_action_and_invalid_outcome_report() -> None:
             return "end"  # type: ignore[return-value]
 
     cycles = []
-    machine = Machine("demo", states=[Wrong(), End()])
+    machine = Machine("demo", states=[Wrong(), End()], poll=0)
     with pytest.raises(TypeError):
         machine.on_cycle(cycles.append)
-        machine.run({}, {}, poll=0)
+        machine.run({}, {})
     assert cycles[0].outcome == "invalid:str"
 
 
@@ -387,15 +391,19 @@ def test_handoff_reports_before_callback_and_resume_renumbers() -> None:
     class Gate(State):
         name = "gate"
         handoff = True
-        need = "approval"
+        transitions = {"approved": ""}
+
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and not ctx.get("approved")
+
+    class Approved(State):
+        name = "approved"
         transitions = {"sent": ""}
 
-        def detect(self, world):
-            return world["stage"] == "gate"
+        def detect(self, world, ctx):
+            return world["stage"] == "gate" and bool(ctx.get("approved"))
 
         def act(self, world, ctx):
-            if not ctx.get("approved"):
-                return Done()
             world["stage"] = "sent"
             return Expect("sent")
 
@@ -408,17 +416,17 @@ def test_handoff_reports_before_callback_and_resume_renumbers() -> None:
 
     world = {"stage": "gate"}
     ctx: dict[str, Any] = {}
-    machine = Machine("demo", states=[Gate(), Sent()])
+    machine = Machine("demo", states=[Gate(), Approved(), Sent()], poll=0)
     machine.on_cycle(on_cycle)
-    paused = machine.run(world, ctx, poll=0)
+    paused = machine.run(world, ctx)
     assert isinstance(paused, Paused)
-    assert [c.outcome for c in cycles] == ["done"]
+    assert [(c.observed, c.outcome) for c in cycles] == [("gate", None)]
 
     ctx["approved"] = True
-    result = machine.resume(world, ctx, poll=0)
+    result = machine.run(world, ctx)
     assert isinstance(result, Finished)
     assert [c.cycle for c in cycles] == [1, 1, 2]
-    assert [c.outcome for c in cycles] == ["done", "expect:sent", None]
+    assert [c.outcome for c in cycles] == [None, "expect:sent", None]
     assert events == ["cycle", "cycle", "cycle"]
 
 
@@ -430,13 +438,13 @@ def test_callback_that_raises_ends_the_run_once() -> None:
         calls += 1
         raise RuntimeError("journal failed")
 
-    machine = Machine("demo", states=[Form(), Sent()])
+    machine = Machine("demo", states=[Form(), Sent()], poll=0)
     machine.on_cycle(on_cycle, suppress=False)
     with pytest.raises(CallbackFailed, match="on_cycle"):
-        machine.run({"stage": "form"}, {}, poll=0)
+        machine.run({"stage": "form"}, {})
     assert calls == 1
-    with pytest.raises(ResumeNotAllowed):
-        machine.resume({"stage": "sent"}, {}, poll=0)
+    with pytest.raises(MachineAlreadyRan):
+        machine.run({"stage": "sent"}, {})
 
 
 def test_max_cycles_reports_each_cycle_and_no_extra() -> None:
@@ -458,10 +466,12 @@ def test_max_cycles_reports_each_cycle_and_no_extra() -> None:
             return False
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Rest(), End()], max_acts_per_state=None)
+    machine = Machine(
+        "demo", states=[Rest(), End()], max_acts_per_state=None, poll=0, max_cycles=3
+    )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_cycle(cycles.append)
-        machine.run({}, {}, poll=0, max_cycles=3)
+        machine.run({}, {})
     assert excinfo.value.kind == "max_cycles"
     assert [c.cycle for c in cycles] == [1, 2, 3]
 
@@ -476,15 +486,15 @@ def test_no_callback_means_no_timing(monkeypatch) -> None:
         return original()
 
     monkeypatch.setattr(time, "perf_counter", counting)
-    machine = Machine("demo", states=[Form(), Sent()])
-    result = machine.run({"stage": "form"}, {}, poll=0)
+    machine = Machine("demo", states=[Form(), Sent()], poll=0)
+    result = machine.run({"stage": "form"}, {})
     assert isinstance(result, Finished)
     assert calls == 0
 
     cycles: list[Cycle] = []
-    machine = Machine("demo", states=[Form(), Sent()])
+    machine = Machine("demo", states=[Form(), Sent()], poll=0)
     machine.on_cycle(cycles.append)
-    machine.run({"stage": "form"}, {}, poll=0)
+    machine.run({"stage": "form"}, {})
     assert calls > 0
     assert len(cycles) == 2
 
@@ -516,9 +526,9 @@ def test_async_cycles_are_awaited() -> None:
         await asyncio.sleep(0)
         cycles.append(cycle)
 
-    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
+    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()], poll=0)
     machine.on_cycle(on_cycle)
-    result = asyncio.run(machine.run({"stage": "form"}, {}, poll=0))
+    result = asyncio.run(machine.run({"stage": "form"}, {}))
     assert isinstance(result, Finished)
     assert [c.observed for c in cycles] == ["form", "sent"]
     assert [c.outcome for c in cycles] == ["expect:sent", None]
@@ -545,10 +555,11 @@ def test_async_unknown_anomaly_and_raising_detector_report() -> None:
         "demo",
         states=[AsyncBroken(), AsyncForm(), AsyncSent()],
         unknown_grace_cycles=0,
+        poll=0,
     )
     with pytest.raises(Anomaly) as excinfo:
         machine.on_cycle(on_cycle)
-        asyncio.run(machine.run({"stage": "nowhere"}, {}, poll=0))
+        asyncio.run(machine.run({"stage": "nowhere"}, {}))
     assert excinfo.value.kind == "unknown"
     assert len(cycles) == 1
     assert cycles[0].observed is None
@@ -564,10 +575,10 @@ def test_async_callback_that_raises_ends_the_run_once() -> None:
         calls += 1
         raise RuntimeError("journal failed")
 
-    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
+    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()], poll=0)
     machine.on_cycle(on_cycle, suppress=False)
     with pytest.raises(CallbackFailed, match="on_cycle"):
-        asyncio.run(machine.run({"stage": "form"}, {}, poll=0))
+        asyncio.run(machine.run({"stage": "form"}, {}))
     assert calls == 1
 
 
@@ -581,7 +592,7 @@ def test_async_no_callback_means_no_timing(monkeypatch) -> None:
         return original()
 
     monkeypatch.setattr(time, "perf_counter", counting)
-    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()])
-    result = asyncio.run(machine.run({"stage": "form"}, {}, poll=0))
+    machine = AsyncMachine("demo", states=[AsyncForm(), AsyncSent()], poll=0)
+    result = asyncio.run(machine.run({"stage": "form"}, {}))
     assert isinstance(result, Finished)
     assert calls == 0

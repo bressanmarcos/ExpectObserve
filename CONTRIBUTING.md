@@ -51,7 +51,7 @@ make dashboard  # serve the dashboard to watch a local run
 ```
 
 Call the uv command directly to pass arguments, for example
-`uv run pytest tests/test_handoff.py -k resume`.
+`uv run pytest tests/test_handoff.py -k pause`.
 
 CI runs the same commands on Python 3.11, 3.12, and 3.13 for every push and
 pull request.
@@ -79,7 +79,7 @@ pull request.
 
 Core tests never open a browser. A fake world carries just the surface the
 detectors read: the framework calls no method on it, and pausing is
-the injectable `sleep` callback of `run()`, `time.sleep` by default.
+the machine's injectable `sleep` callback, `time.sleep` by default.
 The dashboard page is the exception: those tests open Chromium with
 Playwright, already a dev dependency, and assert what the page shows.
 
@@ -113,19 +113,19 @@ class Ready(State):
 
 
 def build_machine() -> Machine:
-    return Machine("demo", states=[Loading(), Ready()])
+    return Machine("demo", states=[Loading(), Ready()], poll=0)
 
 
 def test_loading_reaches_ready() -> None:
     machine = build_machine()
-    assert machine.run(FakePage("loading"), ctx=None, poll=0) == "ready"
+    assert machine.run(FakePage("loading"), ctx=None) == "ready"
     assert ("loading", "ready") in machine.observed
 ```
 
 State classes sit at module level and a thin builder assembles the
 machine, in tests as in user code. A machine carries one execution, so
 a test that needs another execution calls the builder again. A handoff
-pause is the one continuation: ``resume()`` picks the same execution up
+pause is the one continuation: ``run()`` again picks the same execution up
 on the same instances. New behavior needs
 a test in this style: arrange the fake page, run the machine or
 call `observe()` directly, and assert the

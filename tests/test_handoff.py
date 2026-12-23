@@ -1,4 +1,4 @@
-"""Handoff pauses: resume continues the execution, terminal endings refuse."""
+"""Handoff pauses: observed, continued by run(), terminal endings refuse."""
 
 import time
 from pathlib import Path
@@ -8,13 +8,11 @@ import pytest
 
 from expect_observe import (
     Anomaly,
-    Done,
     Expect,
     Finished,
     Machine,
     MachineAlreadyRan,
     Paused,
-    ResumeNotAllowed,
     State,
     Stay,
 )
@@ -22,34 +20,40 @@ from expect_observe import (
 
 class Start(State):
     name = "start"
-    transitions = {"awaiting": ""}
+    transitions = {"code_needed": "", "code_ready": ""}
 
     def detect(self, world):
         return world["screen"] == "start"
 
     def act(self, world, ctx):
-        world["screen"] = "awaiting"
-        return Expect("awaiting")
+        world["screen"] = "code"
+        return Expect("code_needed", "code_ready")
 
 
-class Awaiting(State):
-    """Handoff state: pauses until the caller supplies the code."""
+class CodeNeeded(State):
+    """Handoff state: observed while the caller has not supplied the code."""
 
-    name = "awaiting"
-    transitions = {"end": "code accepted", "awaiting": "still waiting"}
+    name = "code_needed"
+    label = "Waiting for the one-time code"
+    transitions = {"code_ready": "code supplied"}
     handoff = True
-    need = "one-time code"
+
+    def detect(self, world, ctx):
+        return world["screen"] == "code" and not ctx.get("code")
+
+
+class CodeReady(State):
+    name = "code_ready"
+    transitions = {"end": "code accepted"}
 
     def __init__(self):
         self.acts = 0
 
-    def detect(self, world):
-        return world["screen"] == "awaiting"
+    def detect(self, world, ctx):
+        return world["screen"] == "code" and bool(ctx.get("code"))
 
     def act(self, world, ctx):
         self.acts += 1
-        if not ctx.get("code"):
-            return Done()
         world["screen"] = "end"
         return Expect("end")
 
@@ -63,162 +67,107 @@ class End(State):
 
 
 def build(**kwargs):
-    return Machine("handoff", states=[Start(), Awaiting(), End()], **kwargs)
+    kwargs.setdefault("poll", 0)
+    return Machine(
+        "handoff", states=[Start(), CodeNeeded(), CodeReady(), End()], **kwargs
+    )
 
 
-def test_resume_continues_same_job_and_instances():
+def test_observing_a_handoff_pauses_before_any_action():
+    cycles = []
+    machine = build()
+    machine.on_cycle(cycles.append)
+    assert machine.run({"screen": "start"}, {"code": None}) == Paused("code_needed")
+    assert cycles[-1].observed == "code_needed"
+    assert cycles[-1].outcome is None
+
+
+def test_run_continues_the_same_execution_and_instances():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
-    awaiting = machine.states["awaiting"]
-    assert awaiting.acts == 1
+    assert machine.run(world, ctx) == Paused("code_needed")
+    ready = machine.states["code_ready"]
     ctx["code"] = "000000"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
-    # Same instance served both stretches: self survived the pause.
-    assert machine.states["awaiting"] is awaiting
-    assert awaiting.acts == 2
+    assert machine.run(world, ctx) == Finished("end")
+    assert machine.states["code_ready"] is ready
+    assert ready.acts == 1
+    assert machine.observed[("code_needed", "code_ready")]["count"] == 1
 
 
-def test_second_run_refused_while_paused_and_after_resume():
+def test_run_continues_a_pause_and_refuses_after_the_end():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
-    with pytest.raises(MachineAlreadyRan, match="resume"):
-        machine.run(world, ctx, poll=0)
+    assert machine.run(world, ctx) == Paused("code_needed")
     ctx["code"] = "000000"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx) == Finished("end")
     with pytest.raises(MachineAlreadyRan):
-        machine.run(world, ctx, poll=0)
+        machine.run(world, ctx)
 
 
-def test_resume_rediscoveres_state_changed_during_pause(tmp_path: Path):
+def test_continuing_rediscovers_a_state_changed_during_the_pause(tmp_path: Path):
     store = tmp_path / "observed.json"
     machine = build(store=store)
     world = {"screen": "start"}
-    assert machine.run(world, {"code": None}, poll=0) == Paused(
-        "awaiting", "one-time code"
-    )
+    assert machine.run(world, {"code": None}) == Paused("code_needed")
     # The human acted and the world moved on its own.
     world["screen"] = "end"
-    assert machine.resume(world, {"code": None}, poll=0) == Finished("end")
-    assert machine.observed[("awaiting", "end")]["count"] == 1
-    assert build(store=store).observed[("awaiting", "end")]["count"] == 1
+    assert machine.run(world, {"code": None}) == Finished("end")
+    assert machine.observed[("code_needed", "end")]["count"] == 1
+    assert build(store=store).observed[("code_needed", "end")]["count"] == 1
 
 
-def test_double_handoff_each_pause_resumes():
+def test_continued_too_early_the_execution_pauses_again():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
-    # Resume too early: the state pauses again instead of ending.
-    assert machine.resume(world, ctx, poll=0) == Paused("awaiting", "one-time code")
+    assert machine.run(world, ctx) == Paused("code_needed")
+    assert machine.run(world, ctx) == Paused("code_needed")
     ctx["code"] = "000000"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx) == Finished("end")
 
 
-class BudgetHandoff(State):
-    name = "awaiting"
-    transitions = {"end": ""}
-    handoff = True
-    need = "one-time code"
-
-    def __init__(self):
-        self.acts = 0
-
-    def detect(self, world):
-        return world["screen"] == "awaiting"
-
-    def act(self, world, ctx):
-        self.acts += 1
-        if self.acts % 2 == 1:
-            return Stay()
-        if not ctx.get("code"):
-            return Done()
-        world["screen"] = "end"
-        return Expect("end")
+def test_a_pause_costs_no_action_budget():
+    machine = build(max_acts_per_state=1)
+    world = {"screen": "start"}
+    ctx = {"code": None}
+    for _ in range(3):
+        assert machine.run(world, ctx) == Paused("code_needed")
+    ctx["code"] = "000000"
+    assert machine.run(world, ctx) == Finished("end")
 
 
-def test_resume_resets_act_budget():
+class SlowCodeNeeded(CodeNeeded):
+    timeout = 0.05
+
+
+def test_time_spent_paused_never_times_the_handoff_out():
     machine = Machine(
-        "budget",
-        states=[Start(), BudgetHandoff(), End()],
-        max_acts_per_state=2,
+        "slow", states=[Start(), SlowCodeNeeded(), CodeReady(), End()], poll=0
     )
     world = {"screen": "start"}
     ctx = {"code": None}
-    # Two acts in the handoff state spend the whole budget, then pause.
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
+    assert machine.run(world, ctx) == Paused("code_needed")
+    time.sleep(0.08)
+    assert machine.run(world, ctx) == Paused("code_needed")
     ctx["code"] = "000000"
-    # A fresh budget lets the same state act twice more after resume.
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx) == Finished("end")
 
 
-class SlowHandoff(State):
-    name = "awaiting"
-    transitions = {"end": ""}
-    handoff = True
-    need = "one-time code"
-    timeout = 0.05
-
-    def detect(self, world):
-        return world["screen"] == "awaiting"
-
-    def act(self, world, ctx):
-        if not ctx.get("code"):
-            time.sleep(0.08)
-            return Done()
-        world["screen"] = "end"
-        return Expect("end")
-
-
-def test_resume_resets_timeout_clock():
-    machine = Machine("slow", states=[Start(), SlowHandoff(), End()])
-    world = {"screen": "start"}
-    ctx = {"code": None}
-    # The pause lands after the state timeout would have expired.
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
-    ctx["code"] = "000000"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
-
-
-def test_resume_refused_without_run():
-    with pytest.raises(ResumeNotAllowed, match="not run yet"):
-        build().resume({"screen": "start"}, {}, poll=0)
-    assert issubclass(ResumeNotAllowed, RuntimeError)
-
-
-def test_resume_refused_after_final():
+def test_run_refused_after_final():
     machine = build()
-    assert machine.run({"screen": "end"}, {}, poll=0) == Finished("end")
-    with pytest.raises(ResumeNotAllowed, match="final state"):
-        machine.resume({"screen": "end"}, {}, poll=0)
+    assert machine.run({"screen": "end"}, {}) == Finished("end")
+    with pytest.raises(MachineAlreadyRan, match="final state"):
+        machine.run({"screen": "end"}, {})
 
 
-class Quitter(State):
-    name = "start"
-
-    def detect(self, world):
-        return True
-
-    def act(self, world, ctx):
-        return Done()
-
-
-def test_resume_refused_after_done_outside_handoff():
-    machine = Machine("quit", states=[Quitter(), End()])
-    assert machine.run({"screen": "start"}, {}, poll=0) == Finished("start")
-    with pytest.raises(ResumeNotAllowed, match="not a handoff"):
-        machine.resume({"screen": "start"}, {}, poll=0)
-
-
-def test_resume_refused_after_anomaly():
+def test_run_refused_after_anomaly():
     machine = build()
     with pytest.raises(Anomaly):
-        machine.run({"screen": "nowhere"}, {}, poll=0)
-    with pytest.raises(ResumeNotAllowed, match="anomaly"):
-        machine.resume({"screen": "start"}, {}, poll=0)
+        machine.run({"screen": "nowhere"}, {})
+    with pytest.raises(MachineAlreadyRan, match="anomaly"):
+        machine.run({"screen": "start"}, {})
 
 
 class Idle(State):
@@ -233,24 +182,25 @@ class Idle(State):
         return Stay()
 
 
-def test_resume_refused_after_perpetual_stop():
-    machine = Machine("rest", states=[Idle()], perpetual=True, max_acts_per_state=None)
+def test_run_refused_after_perpetual_stop():
     ctx = {"acts": 0}
-    result = machine.run(
-        {"screen": "idle"},
-        ctx,
+    machine = Machine(
+        "rest",
+        states=[Idle()],
+        perpetual=True,
+        max_acts_per_state=None,
         poll=0,
         max_cycles=None,
         should_stop=lambda: ctx["acts"] >= 3,
     )
-    assert result == Finished("idle")
-    with pytest.raises(ResumeNotAllowed, match="stopped"):
-        machine.resume({"screen": "idle"}, ctx, poll=0, max_cycles=None)
+    assert machine.run({"screen": "idle"}, ctx) == Finished("idle")
+    with pytest.raises(MachineAlreadyRan, match="stopped"):
+        machine.run({"screen": "idle"}, ctx)
 
 
 class Vigil(State):
     name = "vigil"
-    transitions = {"awaiting": ""}
+    transitions = {"code_needed": ""}
     timeout = None
 
     def detect(self, world):
@@ -260,35 +210,29 @@ class Vigil(State):
         ctx["acts"] += 1
         if ctx["acts"] >= 2 and not ctx.get("handed_off"):
             ctx["handed_off"] = True
-            world["screen"] = "awaiting"
-            return Expect("awaiting")
+            world["screen"] = "code"
+            return Expect("code_needed")
         return Stay()
 
 
-def test_perpetual_handoff_pause_resume_then_stop():
+def test_perpetual_handoff_pause_continue_then_stop():
+    ctx: dict[str, Any] = {"acts": 0, "code": None}
     machine = Machine(
         "vigilance",
-        states=[Vigil(), Awaiting(), End()],
+        states=[Vigil(), CodeNeeded(), CodeReady(), End()],
         perpetual=True,
         max_acts_per_state=None,
-    )
-    world = {"screen": "vigil"}
-    ctx: dict[str, Any] = {"acts": 0, "code": None}
-    assert machine.run(world, ctx, poll=0, max_cycles=None) == Paused(
-        "awaiting", "one-time code"
-    )
-    # The human clears the condition and the world returns to vigil.
-    world["screen"] = "vigil"
-    result = machine.resume(
-        world,
-        ctx,
         poll=0,
         max_cycles=None,
         should_stop=lambda: ctx["acts"] >= 5,
     )
-    assert result == Finished("vigil")
-    with pytest.raises(ResumeNotAllowed, match="stopped"):
-        machine.resume(world, ctx, poll=0, max_cycles=None)
+    world = {"screen": "vigil"}
+    assert machine.run(world, ctx) == Paused("code_needed")
+    # The human clears the condition and the world returns to vigil.
+    world["screen"] = "vigil"
+    assert machine.run(world, ctx) == Finished("vigil")
+    with pytest.raises(MachineAlreadyRan, match="stopped"):
+        machine.run(world, ctx)
 
 
 def test_on_handoff_callback_resolves_pause_inside_run():
@@ -303,49 +247,60 @@ def test_on_handoff_callback_resolves_pause_inside_run():
         return True
 
     machine.on_handoff(collect_code)
-    result = machine.run(world, ctx, poll=0)
-    assert result == Finished("end")
-    assert seen == [Paused("awaiting", "one-time code")]
-    # Resolved inline: nothing is left paused to resume.
-    with pytest.raises(ResumeNotAllowed):
-        machine.resume(world, ctx, poll=0)
+    assert machine.run(world, ctx) == Finished("end")
+    assert seen == [Paused("code_needed")]
+    with pytest.raises(MachineAlreadyRan):
+        machine.run(world, ctx)
 
 
-def test_on_handoff_returning_false_leaves_job_paused():
+def test_on_handoff_returning_false_leaves_the_execution_paused():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
     machine.on_handoff(lambda paused: False)
-    result = machine.run(world, ctx, poll=0)
-    assert result == Paused("awaiting", "one-time code")
+    assert machine.run(world, ctx) == Paused("code_needed")
     ctx["code"] = "000000"
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx) == Finished("end")
 
 
-def test_on_handoff_resolves_second_pause_during_resume():
+def test_on_handoff_resolves_second_pause_after_continuing():
     machine = build()
     world = {"screen": "start"}
     ctx = {"code": None}
-    assert machine.run(world, ctx, poll=0) == Paused("awaiting", "one-time code")
+    assert machine.run(world, ctx) == Paused("code_needed")
 
-    # Resume without the code yet: the callback supplies it inline.
     def collect_code(paused):
         ctx["code"] = "000000"
         return True
 
     machine.on_handoff(collect_code)
-    assert machine.resume(world, ctx, poll=0) == Finished("end")
+    assert machine.run(world, ctx) == Finished("end")
 
 
-class NeedlessHandoff(State):
-    name = "awaiting"
-    transitions = {"end": ""}
-    handoff = True
-
-    def detect(self, world):
-        return world["screen"] == "awaiting"
+class ActingFinal(End):
+    def act(self, world, ctx):
+        return None
 
 
-def test_handoff_state_must_declare_need():
-    with pytest.raises(ValueError, match="need"):
-        Machine("needless", states=[Start(), NeedlessHandoff(), End()])
+class ActingHandoff(CodeNeeded):
+    def act(self, world, ctx):
+        return None
+
+
+class FinalHandoff(CodeNeeded):
+    final = True
+
+
+def test_a_final_state_defining_act_is_rejected():
+    with pytest.raises(ValueError, match="'end': a final state has no act"):
+        Machine("x", states=[Start(), CodeNeeded(), CodeReady(), ActingFinal()])
+
+
+def test_a_handoff_state_defining_act_is_rejected():
+    with pytest.raises(ValueError, match="'code_needed': a handoff state has no act"):
+        Machine("x", states=[Start(), ActingHandoff(), CodeReady(), End()])
+
+
+def test_a_state_cannot_be_final_and_handoff():
+    with pytest.raises(ValueError, match="final or handoff, not both"):
+        Machine("x", states=[Start(), FinalHandoff(), CodeReady(), End()])

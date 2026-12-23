@@ -54,11 +54,11 @@ class _Reporter:
             machine: The machine to watch.
             url: Base URL of the dashboard server.
             run_id: Identity of this execution on the dashboard. Generated
-                when omitted. Reuse the identity across ``resume()``
-                stretches of one execution, on this reporter or the next.
+                when omitted. Reuse the identity across the calls of
+                one execution, on this reporter or the next.
             seq: Last sequence already reported for ``run_id``. The
                 next record continues after it. A new reporter for a
-                resumed execution passes the previous reporter's sequence
+                continued execution passes the previous reporter's sequence
                 so the dashboard keeps one ordered execution.
             queue_size: Most records held waiting to be posted. When
                 the queue is full the oldest record is dropped and
@@ -315,7 +315,7 @@ class AsyncDashboardReporter(_Reporter):
 
         Resting matters: a reporter nobody closes must not leave a
         pending task behind when the loop ends. A later cycle, for
-        example after ``resume()``, starts a fresh task.
+        example after a handoff pause, starts a fresh task.
         """
         while True:
             if not self._has_work():
