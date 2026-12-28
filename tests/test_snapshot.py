@@ -144,9 +144,9 @@ def test_derived_identity_in_snapshot_and_diagrams() -> None:
 
     machine = Machine("demo", states=[HTTPResponse()], poll=0)
     state = machine.snapshot().states[0]
-    assert (state.name, state.label) == ("http_response", "HTTP Response")
-    assert 'state "HTTP Response" as http_response' in machine.to_mermaid()
-    assert 'http_response [shape=doublecircle, label="HTTP Response"]' in (
+    assert (state.name, state.label) == ("HTTPResponse", "HTTPResponse")
+    assert 'state "HTTPResponse" as HTTPResponse' in machine.to_mermaid()
+    assert 'HTTPResponse [shape=doublecircle, label="HTTPResponse"]' in (
         machine.to_dot()
     )
-    assert "HTTP Response</text>" in machine.to_svg()
+    assert "HTTPResponse</text>" in machine.to_svg()

@@ -96,15 +96,15 @@ def test_empty_machine_name_rejected():
 
 def test_state_without_name_is_derived():
     machine = Machine("demo", states=[Nameless()], poll=0)
-    assert machine.states["nameless"].label == "Nameless"
+    assert machine.states["Nameless"].label == "Nameless"
 
 
 @pytest.mark.parametrize(
     ("class_name", "name", "label"),
     [
-        ("HomePage", "home_page", "Home Page"),
-        ("HTTPResponse", "http_response", "HTTP Response"),
-        ("Verify2FA", "verify2_fa", "Verify2 FA"),
+        ("HomePage", "HomePage", "HomePage"),
+        ("HTTPResponse", "HTTPResponse", "HTTPResponse"),
+        ("Verify2FA", "Verify2FA", "Verify2FA"),
     ],
 )
 @pytest.mark.parametrize(
@@ -135,9 +135,12 @@ def test_explicit_fields_are_independent_and_subclasses_derive_their_own():
     class LabeledState(ParentState):
         label = "Named label"
 
-    assert (ChildState.name, ChildState.label) == ("child_state", "Child State")
-    assert (NamedState.name, NamedState.label) == ("named", "Named State")
-    assert (LabeledState.name, LabeledState.label) == ("labeled_state", "Named label")
+    assert (ChildState.name, ChildState.label) == ("ChildState", "ChildState")
+    assert (NamedState.name, NamedState.label) == ("named", "NamedState")
+    assert (LabeledState.name, LabeledState.label) == (
+        "LabeledState",
+        "Named label",
+    )
 
     child = ChildState()
     child.name = "instance_name"
@@ -175,9 +178,9 @@ def test_duplicate_derived_and_explicit_names_rejected(
     first = type("HomePage", (state_type,), {"final": True})()
     attrs = {"final": True}
     if explicit:
-        attrs["name"] = "home_page"
+        attrs["name"] = "HomePage"
     second = type("OtherPage" if explicit else "HomePage", (state_type,), attrs)()
-    with pytest.raises(ValueError, match="duplicate state name: 'home_page'"):
+    with pytest.raises(ValueError, match="duplicate state name: 'HomePage'"):
         machine_type("demo", states=[first, second], poll=0)
 
 

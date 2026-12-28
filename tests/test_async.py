@@ -160,14 +160,14 @@ def test_handoff_pause_and_continue(kind):
 
 def test_derived_async_identities_run_through_handoff_and_callbacks():
     class HomePage(AsyncState):
-        transitions = {"verify2_fa": "verify"}
+        transitions = {"Verify2FA": "verify"}
 
         async def detect(self, world):
             return world["stage"] == "home"
 
         async def act(self, world, ctx):
             world["stage"] = "verify"
-            return Expect("verify2_fa")
+            return Expect("Verify2FA")
 
     class Verify2FA(AsyncState):
         handoff = True
@@ -192,16 +192,16 @@ def test_derived_async_identities_run_through_handoff_and_callbacks():
 
         machine.on_observe(collect)
         world = {"stage": "home"}
-        assert await machine.run(world, {}) == Paused("verify2_fa")
+        assert await machine.run(world, {}) == Paused("Verify2FA")
         world["stage"] = "done"
-        assert await machine.run(world, {}) == Finished("http_response")
-        assert observed == ["home_page", "verify2_fa", "http_response"]
+        assert await machine.run(world, {}) == Finished("HTTPResponse")
+        assert observed == ["HomePage", "Verify2FA", "HTTPResponse"]
         assert [s.label for s in machine.snapshot().states] == [
-            "Home Page",
-            "Verify2 FA",
-            "HTTP Response",
+            "HomePage",
+            "Verify2FA",
+            "HTTPResponse",
         ]
-        assert 'state "Verify2 FA" as verify2_fa' in machine.to_mermaid()
+        assert 'state "Verify2FA" as Verify2FA' in machine.to_mermaid()
 
     asyncio.run(main())
 
