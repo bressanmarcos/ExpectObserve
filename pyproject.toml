@@ -12,10 +12,10 @@ expect-observe-dashboard = { workspace = true }
 dev = [
     "expect-observe",
     "expect-observe-dashboard",
-    "playwright>=1.66.0",
+    "playwright>=1.66.1",
     "pytest>=8",
-    "ruff>=0.6",
-    "ty>=0.0.1a1",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
 ]
 
 [tool.ruff]
