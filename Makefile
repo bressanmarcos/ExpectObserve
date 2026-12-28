@@ -27,7 +27,7 @@ examples:
 	$(UV) run python examples/login_with_code.py
 	$(UV) run python examples/confirmed_send.py
 	$(UV) run python examples/form_submission.py
-	$(UV) run python examples/perpetual_watch.py
+	$(UV) run python examples/long_running_watch.py
 	$(UV) run python examples/robot_supervisor.py
 	$(UV) run python examples/state_dependencies.py
 	$(UV) run python examples/async_login.py

@@ -112,12 +112,10 @@ or with ``False``, that package is not imported. Several executions may
 report to the same host. The page separates them by
 ``run_id``.
 
-A machine runs a finite task by default, ending at a final state.
-With ``perpetual=True`` it needs no final state: it keeps observing
-and acting, resting in a state with ``Stay`` or ``None`` when there
-is nothing to do, until the caller asks it to stop. That is still a
-single run, one long one. The guards that bound a finite run can each
-be turned off explicitly with ``None``.
+A final state is optional: observing one ends the execution, while a
+machine without one continues until ``should_stop`` stops it or an
+existing guard or anomaly does. A machine with no states observes only
+unknown, subject to the same unknown grace and anomaly behavior.
 """
 
 from expect_observe.async_machine import AsyncMachine

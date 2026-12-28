@@ -1,6 +1,6 @@
-"""Perpetual watch: a long-running machine with a resting state.
+"""Long-running watch: a machine with a resting state.
 
-The machine needs no final state. It rests in ``idle`` with ``Stay``,
+The machine has no final state. It rests in ``idle`` with ``Stay``,
 serves each job that appears, and stops cleanly through ``should_stop``
 once the queue drains. Guards that bound a finite task are off
 explicitly, because resting is the legitimate behavior here. The whole
@@ -32,7 +32,6 @@ def build_machine(should_stop: Callable[[], bool]) -> Machine:
     return Machine(
         "watch",
         states=[Idle(), Serving()],
-        perpetual=True,
         max_acts_per_state=None,
         poll=0,
         max_cycles=None,

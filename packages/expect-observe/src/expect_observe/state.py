@@ -39,8 +39,7 @@ class StateDefinition:
             for an interruptor such as a popup; a named target beside
             it keeps its own label, which wins in diagrams.
         timeout: Seconds allowed in this state before an anomaly, or
-            ``None`` for no time limit, as a resting state in a
-            perpetual machine needs.
+            ``None`` for no time limit.
         final: Whether observing this state ends the execution. A
             final state has no ``act()``: the execution ends before
             one would run, so defining it is rejected.

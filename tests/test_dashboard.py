@@ -103,6 +103,7 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
         assert [c["seq"] for c in detail["records"]] == [1, 2]
         snapshot = detail["snapshot"]
         assert snapshot["machine"] == "demo"
+        assert "perpetual" not in snapshot
         assert snapshot["near_miss_max_missing"] == 2
         assert [s["name"] for s in snapshot["states"]] == ["form", "sent"]
         assert snapshot["states"][0]["label"] == "Form"
@@ -617,7 +618,7 @@ def test_ambiguous_run_is_labeled_ambiguous() -> None:
             return {"shared": world["both"]}
 
     with DashboardServer(port=0) as server:
-        machine = Machine("tie", states=[Left(), Right()], perpetual=True, poll=0)
+        machine = Machine("tie", states=[Left(), Right()], poll=0)
         reporter = DashboardReporter(machine, url=server.url)
         try:
             machine.run(

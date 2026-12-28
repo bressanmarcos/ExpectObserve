@@ -1,8 +1,8 @@
-# Perpetual and async
+# Long-running and async
 
 ## Machines that rest
 
-A watcher has no final state. It rests, serves what appears, and
+A watcher may have no final state. It rests, serves what appears, and
 stops when told:
 
 ```python
@@ -26,7 +26,6 @@ ctx = {"ticks": 0}
 machine = Machine(
     "watch",
     states=[Idle()],
-    perpetual=True,
     max_acts_per_state=None,
     poll=0,
     max_cycles=None,
@@ -36,16 +35,15 @@ result = machine.run(None, ctx)
 print(result.state, ctx["ticks"])
 ```
 
-- `perpetual=True`: no final state required.
 - Resting is legitimate here, so the guards that bound a finite task
   turn off explicitly: `timeout = None`, `max_acts_per_state=None`,
-  `max_cycles=None`. Perpetual alone disables nothing.
+  `max_cycles=None`.
 - `should_stop` is checked after observation, before `act()`. The
   run ends cleanly there, or when a final state is observed.
 - Still one run. To watch again after stopping, build a fresh
   machine.
 
-Full example: [perpetual_watch.py](../examples/perpetual_watch.py).
+Full example: [long_running_watch.py](../examples/long_running_watch.py).
 
 ## The async twin
 

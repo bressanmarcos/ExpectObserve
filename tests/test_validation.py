@@ -1,10 +1,12 @@
 """Construction validation: bad definitions fail before any run."""
 
+import asyncio
+import inspect
 from typing import cast
 
 import pytest
 
-from expect_observe import Machine, Mode, State
+from expect_observe import Anomaly, AsyncMachine, Machine, Mode, State
 
 
 class Ready(State):
@@ -74,9 +76,22 @@ class StringChecks(State):
         return True
 
 
-def test_empty_states_rejected():
-    with pytest.raises(ValueError, match="states must not be empty"):
-        Machine("demo", states=[], poll=0)
+def test_empty_sync_machine_constructs_and_observes_unknown():
+    machine = Machine("demo", states=[], poll=0, unknown_grace_cycles=0)
+    with pytest.raises(Anomaly) as excinfo:
+        machine.run(None, None)
+    assert excinfo.value.kind == "unknown"
+
+
+def test_empty_async_machine_constructs_and_observes_unknown():
+    machine = AsyncMachine("demo", states=[], poll=0, unknown_grace_cycles=0)
+
+    async def run() -> None:
+        with pytest.raises(Anomaly) as excinfo:
+            await machine.run(None, None)
+        assert excinfo.value.kind == "unknown"
+
+    asyncio.run(run())
 
 
 def test_non_state_instance_rejected():
@@ -115,14 +130,15 @@ def test_non_positive_timeout_rejected(state):
         Machine("demo", states=[state], poll=0)
 
 
-def test_no_final_state_rejected_outside_perpetual():
-    with pytest.raises(ValueError, match="no final state"):
-        Machine("demo", states=[NoFinal()], poll=0)
+def test_no_final_state_stops_cleanly():
+    machine = Machine("demo", states=[NoFinal()], poll=0, should_stop=lambda: True)
+    assert machine.run(None, None).state == "no_final"
 
 
-def test_no_final_state_allowed_when_perpetual():
-    machine = Machine("demo", states=[NoFinal()], perpetual=True, poll=0)
-    assert machine.perpetual is True
+def test_perpetual_interface_is_removed():
+    assert "perpetual" not in inspect.signature(Machine).parameters
+    assert "perpetual" not in inspect.signature(AsyncMachine).parameters
+    assert not hasattr(Machine("demo", states=[], poll=0), "perpetual")
 
 
 def test_transitions_must_be_a_mapping():

@@ -60,7 +60,6 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
     assert snapshot == MachineSnapshot(
         machine="signup",
         mode="strict",
-        perpetual=False,
         near_miss_max_missing=2,
         states=(
             StateSnapshot(
@@ -104,6 +103,7 @@ def test_snapshot_is_frozen_and_serializable() -> None:
     assert payload["states"][0]["checks"] == ["email field", "submit shown"]
     assert payload["transitions"][1]["target"] == "*"
     assert payload["near_miss_max_missing"] == 2
+    assert "perpetual" not in payload
 
 
 def test_snapshot_does_not_follow_later_mutation() -> None:

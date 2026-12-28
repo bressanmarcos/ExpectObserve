@@ -152,7 +152,6 @@ class Core:
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
-        perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
@@ -171,13 +170,12 @@ class Core:
         self.mode = mode
         self.store = store
         self.max_acts_per_state = max_acts_per_state
-        self.perpetual = perpetual
         self.unknown_grace_cycles = unknown_grace_cycles
         self.reobserve_before_act = reobserve_before_act
         self.near_miss_max_missing = near_miss_max_missing
         self.max_cycles = max_cycles
         self._state_type = state_type
-        self.states = validate_states(list(states), state_type, perpetual, name)
+        self.states = validate_states(list(states), state_type)
         self.evidence: ObservedEvidence = {}
         self._store = Store(store)
         self._unknown_episodes: list[UnknownState] = []
@@ -208,7 +206,6 @@ class Core:
         return MachineSnapshot(
             machine=self.name,
             mode=self.mode,
-            perpetual=self.perpetual,
             near_miss_max_missing=self.near_miss_max_missing,
             states=tuple(
                 StateSnapshot(
@@ -233,8 +230,6 @@ class Core:
         validate_states(
             list(self.states.values()),
             self._state_type,
-            self.perpetual,
-            self.name,
         )
 
     def begin(self) -> RunState:
@@ -591,10 +586,8 @@ class Core:
         timeout = self.states[current].timeout
         run.deadline = None if timeout is None else run.entered_at + timeout
         # The budget bounds one continuous stay in a state, so an
-        # observed transition, and a continued pause, start a fresh count. A
-        # perpetual machine cycling between states is bounded per
-        # visit, never by its total history, and a handoff pause
-        # never eats budget.
+        # observed transition and a continued pause start a fresh count.
+        # A handoff pause never eats budget.
         run.acts[current] = 0
 
     def pre_act(

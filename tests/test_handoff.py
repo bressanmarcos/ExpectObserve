@@ -182,12 +182,11 @@ class Idle(State):
         return Stay()
 
 
-def test_run_refused_after_perpetual_stop():
+def test_run_refused_after_no_final_stop():
     ctx = {"acts": 0}
     machine = Machine(
         "rest",
         states=[Idle()],
-        perpetual=True,
         max_acts_per_state=None,
         poll=0,
         max_cycles=None,
@@ -215,12 +214,11 @@ class Vigil(State):
         return Stay()
 
 
-def test_perpetual_handoff_pause_continue_then_stop():
+def test_long_running_handoff_pause_continue_then_stop():
     ctx: dict[str, Any] = {"acts": 0, "code": None}
     machine = Machine(
         "vigilance",
         states=[Vigil(), CodeNeeded(), CodeReady(), End()],
-        perpetual=True,
         max_acts_per_state=None,
         poll=0,
         max_cycles=None,

@@ -230,7 +230,7 @@ Read in order. Each page teaches one thing, example first:
    continuing with `run()`, `machine.on_handoff`.
 5. [When nothing matches](docs/unknown-and-guards.md): transient
    unknown, anomalies, guards, strict mode, the store.
-6. [Perpetual and async](docs/perpetual-and-async.md): machines
+6. [Long-running and async](docs/long-running-and-async.md): machines
    that rest, and the async twin.
 7. [Watch a machine run](docs/dashboard.md): a local page listing
    executions, the graph with the observed state lit, a state
@@ -250,7 +250,7 @@ Complete runnable programs:
   branch the happy path did not declare.
 - [state_dependencies.py](examples/state_dependencies.py):
   dependencies through `__init__`.
-- [perpetual_watch.py](examples/perpetual_watch.py): resting with `Stay()`.
+- [long_running_watch.py](examples/long_running_watch.py): resting with `Stay()`.
 - [robot_supervisor.py](examples/robot_supervisor.py): a vacuum robot
   supervisory layer.
 - [async_login.py](examples/async_login.py): the login flow, async.
