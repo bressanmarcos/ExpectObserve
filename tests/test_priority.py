@@ -206,12 +206,15 @@ def test_shifting_every_priority_changes_nothing() -> None:
     """Zero is not special: relative order is the whole meaning."""
 
     class ShiftedWorking(Working):
+        name = "working"
         priority = -10
 
     class ShiftedHigherPriority(HigherPriority):
+        name = "higher_priority"
         priority = -9
 
     class ShiftedDone(Done):
+        name = "done"
         priority = -10
 
     machine = Machine(

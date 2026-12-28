@@ -164,6 +164,7 @@ with sync_playwright() as playwright:
     #     note right of login_form: password field
     #     note right of login_form: no error banner
     #     state "Login error" as login_error
+    #     state "Inbox" as inbox
     #     login_error --> login_form : retry
     #     login_form --> inbox : signed in
     #     login_form --> login_error : rejected

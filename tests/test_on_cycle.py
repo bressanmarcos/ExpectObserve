@@ -145,6 +145,8 @@ def test_unknown_cycles_and_unknown_anomaly_report() -> None:
         world[0] = next(sleeps, "loading")
 
     class StageForm(Form):
+        name = "form"
+
         def detect(self, world):
             return {"form shown": world[0] == "form"}
 
@@ -152,6 +154,8 @@ def test_unknown_cycles_and_unknown_anomaly_report() -> None:
             return Expect("sent")
 
     class StageSent(Sent):
+        name = "sent"
+
         def detect(self, world):
             return world[0] == "sent"
 

@@ -214,6 +214,8 @@ def test_reset_after_anomaly() -> None:
     # Strict: expecting an undeclared destination is an anomaly
     # raised after act() returns, outside the runtime scope.
     class Rogue(Start):
+        name = "start"
+
         def act(self, world, ctx):
             assert get_runtime().state == "start"
             return Expect("elsewhere")

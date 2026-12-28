@@ -370,7 +370,7 @@ def test_ambiguous_and_detector_error_are_named() -> None:
         chip_class = page.locator(".record-chip").first.get_attribute("class")
         assert chip_class is not None and "ambiguous" in chip_class
         tied = page.locator(".evidence-group.ambiguous h4")
-        assert tied.all_inner_texts() == ["left", "right"]
+        assert tied.all_inner_texts() == ["Left", "Right"]
         lit = page.evaluate(
             """() => document.getElementById('graph')._cyreg.cy
               .nodes('.ambiguous').map(node => node.id()).sort()"""
