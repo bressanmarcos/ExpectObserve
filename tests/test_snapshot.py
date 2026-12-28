@@ -72,7 +72,7 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
             ),
             StateSnapshot(
                 name="review",
-                label="",
+                label="review",
                 checks=(),
                 priority=0,
                 final=False,
@@ -80,7 +80,7 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
             ),
             StateSnapshot(
                 name="sent",
-                label="",
+                label="sent",
                 checks=(),
                 priority=0,
                 final=True,
@@ -136,3 +136,17 @@ def test_async_machine_snapshot_is_the_same_value() -> None:
     assert snapshot.transitions == (
         TransitionSnapshot(source="loading", target="ready", label=""),
     )
+
+
+def test_derived_identity_in_snapshot_and_diagrams() -> None:
+    class HTTPResponse(State):
+        final = True
+
+    machine = Machine("demo", states=[HTTPResponse()], poll=0)
+    state = machine.snapshot().states[0]
+    assert (state.name, state.label) == ("HTTPResponse", "HTTPResponse")
+    assert 'state "HTTPResponse" as HTTPResponse' in machine.to_mermaid()
+    assert 'HTTPResponse [shape=doublecircle, label="HTTPResponse"]' in (
+        machine.to_dot()
+    )
+    assert "HTTPResponse</text>" in machine.to_svg()

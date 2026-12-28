@@ -26,11 +26,10 @@ class StateDefinition:
     clean because each execution gets fresh instances from the builder.
 
     Attributes:
-        name: Unique state name. Explicit and required: the base
-            default is empty and the machine rejects it at
-            construction, so every subclass sets its own.
-        label: Human-readable label used in diagrams. Empty means the
-            name is shown instead.
+        name: Unique state name, defaulting to the exact concrete class
+            name unless explicitly set.
+        label: Diagram label, defaulting to the resolved name unless
+            explicitly set.
         checks: Labels of the conditions ``detect()`` tests, in order,
             drawn in diagrams.
         transitions: Declared transitions, mapping target state name
@@ -76,10 +75,11 @@ class StateDefinition:
             ``None`` lets the next cycle observe the remaining
             reality with no bias.
 
-    The attributes are class-level definition. A parametrized state
-    whose name or transitions vary per use may assign them on the
-    instance in ``__init__`` instead; the machine reads them from
-    the instance either way.
+    The attributes are class-level definitions. A parametrized state
+    whose transitions vary per use may assign them on the instance in
+    ``__init__`` instead; the machine reads transitions from the
+    instance either way. The state name and label are resolved at the
+    class level.
     """
 
     name: StateName = ""
@@ -91,6 +91,14 @@ class StateDefinition:
     handoff: bool = False
     reobserve_before_act: bool | None = None
     priority: int = 0
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        """Derive each undeclared identity field from this subclass."""
+        super().__init_subclass__(**kwargs)
+        if "name" not in cls.__dict__:
+            cls.name = cls.__name__
+        if "label" not in cls.__dict__:
+            cls.label = cls.name
 
 
 class State(StateDefinition, Generic[W, C]):

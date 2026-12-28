@@ -309,8 +309,10 @@ class Machine(MachineBase, Generic[W, C]):
         Args:
             name: Machine name, used as the diagram title.
             states: Instances of :class:`State` subclasses, each with
-                a unique, non-empty ``name`` class attribute. Async
-                states are refused: sync and async never mix.
+                a unique, non-whitespace name. The exact class name
+                is used by default, and the label defaults to the
+                resolved name. Async states are refused: sync and
+                async never mix.
             mode: ``"lenient"`` or ``"strict"`` handling of undeclared
                 transitions.
             store: Optional JSON file path for observed transitions,

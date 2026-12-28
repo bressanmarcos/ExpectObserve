@@ -51,6 +51,34 @@ def test_empty_dashboard_page() -> None:
         browser.close()
 
 
+def test_derived_label_renders_in_dashboard() -> None:
+    class HomePage(State):
+        name = "custom"
+        final = True
+
+        def detect(self, world):
+            return True
+
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        machine = Machine("derived", states=[HomePage()], poll=0)
+        reporter = DashboardReporter(machine, url=server.url)
+        assert machine.run({}, {}) == Finished("custom")
+        assert reporter.close(timeout=5)
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(server.url)
+        page.get_by_role("heading", name="derived").wait_for()
+        assert page.locator(".evidence-group.observed h4").inner_text() == ("custom")
+        assert (
+            page.evaluate(
+                """() => document.getElementById('graph')._cyreg.cy
+                .getElementById('state:custom').data('label')"""
+            )
+            == "custom\nfinal"
+        )
+        browser.close()
+
+
 def test_reported_run_and_cycle_timeline() -> None:
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
         report_demo(server)

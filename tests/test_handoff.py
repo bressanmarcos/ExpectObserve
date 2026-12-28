@@ -139,6 +139,7 @@ def test_a_pause_costs_no_action_budget():
 
 
 class SlowCodeNeeded(CodeNeeded):
+    name = "code_needed"
     timeout = 0.05
 
 
@@ -276,11 +277,15 @@ def test_on_handoff_resolves_second_pause_after_continuing():
 
 
 class ActingFinal(End):
+    name = "end"
+
     def act(self, world, ctx):
         return None
 
 
 class ActingHandoff(CodeNeeded):
+    name = "code_needed"
+
     def act(self, world, ctx):
         return None
 

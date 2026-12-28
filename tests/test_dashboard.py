@@ -107,6 +107,7 @@ def test_reporter_posts_snapshot_cycles_and_close() -> None:
         assert snapshot["near_miss_max_missing"] == 2
         assert [s["name"] for s in snapshot["states"]] == ["form", "sent"]
         assert snapshot["states"][0]["label"] == "Form"
+        assert snapshot["states"][1]["label"] == "sent"
         assert snapshot["states"][1]["final"] is True
         assert snapshot["transitions"] == [
             {"source": "form", "target": "sent", "label": "submit"}

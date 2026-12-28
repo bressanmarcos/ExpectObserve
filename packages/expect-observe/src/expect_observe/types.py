@@ -228,7 +228,7 @@ class StateSnapshot:
 
     Attributes:
         name: State name.
-        label: Diagram label. Empty means the name is shown instead.
+        label: Resolved diagram label.
         checks: Labels of the conditions ``detect()`` tests, in
             declaration order.
         priority: Precedence when several states match. Only the

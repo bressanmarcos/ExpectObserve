@@ -16,17 +16,15 @@ from expect_observe import Machine, State
 
 
 class Form(State):
-    name = "form"
     label = "Signup form"
     checks = ("email field",)
-    transitions = {"success": "submitted"}
+    transitions = {"Success": "submitted"}
 
     def detect(self, world):
         return True
 
 
 class Success(State):
-    name = "success"
     final = True
 
     def detect(self, world):
@@ -50,8 +48,8 @@ each `transitions` value labels its edge.
 
 | Attribute | Default | Meaning |
 | --- | --- | --- |
-| `name` | `""`, rejected | Unique state name, explicit. |
-| `label` | `""` | Diagram label. Empty shows the name. |
+| `name` | Exact class name | Unique state name. |
+| `label` | Resolved state name | Diagram label. |
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
 | `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
@@ -59,6 +57,12 @@ each `transitions` value labels its edge.
 | `handoff` | `False` | Observing the state pauses the execution before any action. No `act()` allowed, and not combined with `final`. |
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
 | `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing priority dispenses with declared edges in strict mode, equal priority does not. |
+
+Each concrete subclass defaults `name` to its exact class name and
+defaults `label` to the resolved name. An explicit `name` therefore
+also becomes the default label; an explicit `label` overrides that
+default. Names and labels must contain a non-whitespace character;
+internal spaces are allowed.
 
 ## Machine
 

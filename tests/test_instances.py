@@ -117,6 +117,36 @@ def test_world_needs_no_framework_surface():
     assert machine.run({"screen": "start"}, ctx={}) == Finished("end")
 
 
+def test_derived_names_work_with_strict_transitions_and_callbacks():
+    class HomePage(State):
+        transitions = {"HTTPResponse": "submit"}
+
+        def detect(self, world):
+            return world["stage"] == "home"
+
+        def act(self, world, ctx):
+            world["stage"] = "done"
+            return Expect("HTTPResponse")
+
+    class HTTPResponse(State):
+        final = True
+
+        def detect(self, world):
+            return world["stage"] == "done"
+
+    machine = Machine(
+        "demo", states=[HomePage(), HTTPResponse()], mode="strict", poll=0
+    )
+    observations = []
+    machine.on_observe(observations.append)
+    assert machine.run({"stage": "home"}, {}) == Finished("HTTPResponse")
+    assert [observation.observed for observation in observations] == [
+        "HomePage",
+        "HTTPResponse",
+    ]
+    assert observations[1].expected == ("HTTPResponse",)
+
+
 def test_sleep_callback_receives_poll_seconds():
     pauses = []
     machine = build(Counting(), poll=0.25, sleep=pauses.append)
