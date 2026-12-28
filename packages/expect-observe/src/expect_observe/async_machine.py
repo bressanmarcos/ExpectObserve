@@ -36,7 +36,7 @@ class AsyncMachine(MachineBase, Generic[W, C]):
     callbacks.
     Everything else is the same execution semantics, decided by the same
     core: one execution per machine, handoff pauses, stepping,
-    perpetual mode, guards, store, and diagrams.
+    guards, store, and diagrams.
 
     Evidence collection is sequential by design: detectors run one
     at a time, in declaration order, so every piece of evidence in
@@ -51,7 +51,6 @@ class AsyncMachine(MachineBase, Generic[W, C]):
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
-        perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
@@ -74,8 +73,6 @@ class AsyncMachine(MachineBase, Generic[W, C]):
                 as in :class:`Machine`.
             max_acts_per_state: Act budget per continuous stay, or
                 ``None`` to turn it off, as in :class:`Machine`.
-            perpetual: Run without needing a final state, as in
-                :class:`Machine`.
             unknown_grace_cycles: Transient unknown grace, as in
                 :class:`Machine`.
             reobserve_before_act: Reobserve right before acting, as
@@ -110,7 +107,6 @@ class AsyncMachine(MachineBase, Generic[W, C]):
             mode=mode,
             store=store,
             max_acts_per_state=max_acts_per_state,
-            perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
@@ -269,9 +265,9 @@ class AsyncMachine(MachineBase, Generic[W, C]):
 
         The async twin of :meth:`Machine.run`, with the same execution
         semantics: one execution per machine, continued by a later
-        call past a handoff pause or after :meth:`step`, a call
-        after it ended raises :class:`MachineAlreadyRan`, and
-        perpetual mode rests until stopped. Only the loop differs:
+        call past a handoff pause or after :meth:`step`, and a call
+        after it ended raises :class:`MachineAlreadyRan`. Only the
+        loop differs:
         evidence, actions, the subscribers, and sleeping are awaited.
 
         Args:

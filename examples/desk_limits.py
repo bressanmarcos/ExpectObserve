@@ -90,7 +90,6 @@ def build_unknown_stop() -> Machine:
     return Machine(
         "desk_unknown",
         states=[Waiting()],
-        perpetual=True,
         unknown_grace_cycles=1,
         near_miss_max_missing=2,
         poll=0,
@@ -102,7 +101,6 @@ def build_ambiguous_stop() -> Machine:
     return Machine(
         "desk_ambiguous",
         states=[LeftMark(), RightMark()],
-        perpetual=True,
         poll=0,
     )
 

@@ -17,8 +17,6 @@ def validate_settings(max_cycles: int | None, poll: float = 0.0) -> None:
 def validate_states(
     states: list[StateDefinition],
     state_type: type[StateDefinition],
-    perpetual: bool,
-    machine_name: str,
 ) -> dict[StateName, StateDefinition]:
     """Validate state definitions and index them by name.
 
@@ -28,10 +26,6 @@ def validate_states(
             problem.
     """
     state_kind = state_type.__name__
-    if not states:
-        raise ValueError(
-            f"states must not be empty: pass at least one {state_kind} instance"
-        )
     for state in states:
         if not isinstance(state, state_type):
             raise ValueError(
@@ -98,11 +92,6 @@ def validate_states(
         for target in state.transitions:
             if target != WILDCARD and target not in by_name:
                 raise ValueError(f"{state.name} -> {target}: unknown state")
-    if not perpetual and not any(state.final for state in states):
-        raise ValueError(
-            f"machine {machine_name!r} has no final state: mark a state "
-            "final=True or pass perpetual=True"
-        )
     return by_name
 
 

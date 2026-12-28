@@ -39,9 +39,7 @@ class MachineBase:
             transitions between executions.
         max_acts_per_state: Budget of ``act()`` calls allowed in one
             state without an observed transition, or ``None`` for no
-            budget, as a resting state in a perpetual machine needs.
-        perpetual: Whether the machine runs without needing a final
-            state, until the caller stops it.
+            budget.
         unknown_grace_cycles: Cycles with no matching state ridden
             through as a transient unknown before the ``unknown``
             anomaly. Zero raises on the first unknown cycle.
@@ -73,7 +71,6 @@ class MachineBase:
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
-        perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
@@ -95,7 +92,6 @@ class MachineBase:
             mode=mode,
             store=store,
             max_acts_per_state=max_acts_per_state,
-            perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
@@ -142,11 +138,6 @@ class MachineBase:
     def near_miss_max_missing(self) -> int:
         """Most failed checks a near miss may carry; zero is off."""
         return self._core.near_miss_max_missing
-
-    @property
-    def perpetual(self) -> bool:
-        """Whether the machine needs no final state."""
-        return self._core.perpetual
 
     @property
     def poll(self) -> float:
@@ -208,8 +199,8 @@ class MachineBase:
 
         States with name, label, checks, priority, final, and
         handoff; declared transitions with their labels, wildcard
-        permission included as a ``"*"`` target; and the mode,
-        perpetual flag, and near-miss sensitivity a consumer of
+        permission included as a ``"*"`` target; and the mode and
+        near-miss sensitivity a consumer of
         the definition needs. No state instance, detector, action,
         world, or context travels with it, and
         ``json.dumps(asdict(snapshot))`` serializes it as it
@@ -304,7 +295,6 @@ class Machine(MachineBase, Generic[W, C]):
         mode: Mode = "lenient",
         store: str | Path | None = None,
         max_acts_per_state: int | None = 20,
-        perpetual: bool = False,
         unknown_grace_cycles: int = 3,
         reobserve_before_act: bool = True,
         near_miss_max_missing: int = 1,
@@ -329,8 +319,7 @@ class Machine(MachineBase, Generic[W, C]):
                 executions learned.
             max_acts_per_state: Budget of ``act()`` calls in one state
                 without an observed transition, before an
-                ``act_budget`` anomaly. ``None`` turns the budget off,
-                for a perpetual machine resting with ``Stay``.
+                ``act_budget`` anomaly. ``None`` turns the budget off.
             unknown_grace_cycles: Cycles with no matching state
                 ridden through as a transient unknown before the
                 ``unknown`` anomaly. Zero disables grace.
@@ -355,25 +344,19 @@ class Machine(MachineBase, Generic[W, C]):
                 not hold. Default 1 names the state that failed by
                 one condition; raise it for more context, or pass
                 zero to turn the summary off.
-            perpetual: Run without needing a final state. The execution
-                ends when the caller stops it, or at a final state if
-                one is reached. Guards stay as configured:
-                turn each one off explicitly where resting is
-                legitimate, with ``max_acts_per_state=None`` here,
-                ``timeout=None`` on the resting state, and
-                ``max_cycles=None`` here.
             poll: Seconds to pause between cycles, handed to
                 ``sleep``.
             max_cycles: Hard cap on the cycles of the whole execution
                 before a ``max_cycles`` anomaly, every stretch around a
                 handoff pause and every step included. ``None`` turns
-                the cap off, for a perpetual execution bounded by
-                ``should_stop`` instead.
+                the cap off.
             should_stop: Optional callable checked after each
                 confirmed observation, before ``act()``. Returning true
-                ends the execution cleanly in the observed state. This
-                is the normal way to stop a perpetual machine, for
+                ends the execution cleanly in the observed state, for
                 example from a signal handler flag or a queue shutdown.
+                It is not checked on unknown observations, so it cannot
+                stop an empty machine. Unknown grace and ``max_cycles``
+                still apply.
             sleep: Pause callback called with ``poll`` seconds
                 between cycles. The default is :func:`time.sleep`.
                 Pass a world-specific pause when waiting must pump
@@ -410,15 +393,14 @@ class Machine(MachineBase, Generic[W, C]):
 
         Raises:
             ValueError: If the definition cannot run as declared: an
-                empty machine name, no states, a state that is not a
+                empty machine name, a state that is not a
                 :class:`State` instance, an empty or duplicated state
                 name, a final or handoff state that defines
                 ``act()``, a state both final and handoff, a transition
                 to an unknown state, a timeout that is not positive
-                or ``None``, no final state outside perpetual mode,
-                an unknown mode, a non-positive act budget, a
-                ``max_cycles`` that is not positive, or a negative
-                ``poll``.
+                or ``None``, an unknown mode, a non-positive act
+                budget, a ``max_cycles`` that is not positive, or a
+                negative ``poll``.
             TypeError: If ``dashboard`` is not ``True``, ``False``, or
                 a URL.
         """
@@ -429,7 +411,6 @@ class Machine(MachineBase, Generic[W, C]):
             mode=mode,
             store=store,
             max_acts_per_state=max_acts_per_state,
-            perpetual=perpetual,
             unknown_grace_cycles=unknown_grace_cycles,
             reobserve_before_act=reobserve_before_act,
             near_miss_max_missing=near_miss_max_missing,
@@ -664,13 +645,15 @@ class Machine(MachineBase, Generic[W, C]):
         :meth:`on_anomaly`, and :meth:`on_handoff`, before this call
         or between calls.
 
-        A perpetual machine needs no final state: it cycles and rests
-        until ``should_stop`` stops it, still within this single
-        execution, with handoff pauses continued the same way. The
-        stop is checked after each observation, before ``act()``, so
+        A machine without a final state continues cycling until
+        ``should_stop`` stops it, still within this single execution,
+        with handoff pauses continued the same way. The stop is checked
+        after each confirmed observation, before ``act()``, so
         a stopped execution returns :class:`Finished` in the last
         observed state and never acts on the way out. Anomalies raise
-        in perpetual mode exactly as in a finite execution.
+        exactly as in any other execution. With no states every
+        observation is unknown, so ``should_stop`` is never checked;
+        unknown grace and ``max_cycles`` still apply.
 
         Args:
             world: The observed object passed to ``detect()`` and

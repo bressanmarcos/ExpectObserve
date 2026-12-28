@@ -284,8 +284,6 @@ class MachineSnapshot:
         machine: Machine name.
         mode: ``"lenient"`` or ``"strict"`` handling of undeclared
             transitions.
-        perpetual: Whether the machine runs without needing a
-            final state.
         near_miss_max_missing: Most failed checks a state may have
             and still be named a near miss, given at least one
             check held. Zero means near misses are off.
@@ -297,7 +295,6 @@ class MachineSnapshot:
 
     machine: str
     mode: Mode
-    perpetual: bool
     near_miss_max_missing: int
     states: tuple[StateSnapshot, ...]
     transitions: tuple[TransitionSnapshot, ...]

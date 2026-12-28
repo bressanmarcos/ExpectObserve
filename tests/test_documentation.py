@@ -20,7 +20,7 @@ EXPECTED_OUTPUT = {
     "login_with_code.py": "inbox",
     "confirmed_send.py": "sent_and_confirmed",
     "form_submission.py": "success",
-    "perpetual_watch.py": "idle",
+    "long_running_watch.py": "idle",
     "robot_supervisor.py": "charging",
     "state_dependencies.py": "hot",
     "async_login.py": "inbox",

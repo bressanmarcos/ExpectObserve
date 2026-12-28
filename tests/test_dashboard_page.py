@@ -201,7 +201,7 @@ def test_hover_marks_every_matching_observation_except_the_focused_chip() -> Non
             return Expect("loop")
 
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
-        machine = Machine("loop", states=[Loop()], perpetual=True, poll=0, max_cycles=2)
+        machine = Machine("loop", states=[Loop()], poll=0, max_cycles=2)
         reporter = DashboardReporter(machine, url=server.url)
         try:
             machine.run(
@@ -307,7 +307,7 @@ def test_ambiguous_and_detector_error_are_named() -> None:
             return world["stage"] == "settled"
 
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
-        tie = Machine("tie", states=[Left(), Right()], perpetual=True, poll=0)
+        tie = Machine("tie", states=[Left(), Right()], poll=0)
         tie_reporter = DashboardReporter(tie, url=server.url)
         try:
             tie.run(

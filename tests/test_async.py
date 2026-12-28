@@ -195,10 +195,9 @@ def test_anomaly_and_run_refused(kind):
 
 
 @pytest.mark.parametrize("kind", ["sync", "async"])
-def test_perpetual_stop(kind):
+def test_no_final_machine_stops_cleanly(kind):
     ctx = {"acts": 0}
     settings: dict[str, Any] = {
-        "perpetual": True,
         "max_acts_per_state": None,
         "poll": 0,
         "max_cycles": None,

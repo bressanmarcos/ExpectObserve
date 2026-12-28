@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: `perpetual` is removed from `Machine`, `AsyncMachine`,
+  machine properties, snapshots, and dashboard payloads. Machines
+  may have no states or no final state without an opt-in. Empty
+  machines observe unknown; existing unknown grace and cycle limits
+  still apply. Observing a final state still ends the execution.
+
 ## [0.8.0]
 
 - Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`

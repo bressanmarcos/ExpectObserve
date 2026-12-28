@@ -200,4 +200,4 @@ episodes between recreated machines. Diagrams draw what runs
 actually observed, dynamic edges dashed. See
 [Diagrams and API](diagrams-and-api.md).
 
-Next: [Perpetual and async](perpetual-and-async.md).
+Next: [Long-running and async](long-running-and-async.md).
