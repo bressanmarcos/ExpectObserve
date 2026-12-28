@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0]
+
 - Breaking: `perpetual` is removed from `Machine`, `AsyncMachine`,
   machine properties, snapshots, and dashboard payloads. Machines
   may have no states or no final state without an opt-in. Empty
