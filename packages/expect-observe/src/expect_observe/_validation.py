@@ -41,8 +41,10 @@ def validate_states(
             )
         if not isinstance(state.name, str) or not state.name:
             raise ValueError(
-                f"{type(state).__name__} must set a non-empty name class attribute"
+                f"{type(state).__name__} must have a non-empty name"
             )
+        if not isinstance(state.label, str) or not state.label:
+            raise ValueError(f"state {state.name!r} must have a non-empty label")
         if state.name == WILDCARD:
             raise ValueError(
                 f"state name {WILDCARD!r} is reserved for the wildcard "

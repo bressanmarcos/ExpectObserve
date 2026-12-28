@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
 if TYPE_CHECKING:
@@ -26,11 +27,10 @@ class StateDefinition:
     clean because each execution gets fresh instances from the builder.
 
     Attributes:
-        name: Unique state name. Explicit and required: the base
-            default is empty and the machine rejects it at
-            construction, so every subclass sets its own.
-        label: Human-readable label used in diagrams. Empty means the
-            name is shown instead.
+        name: Unique state name, derived from the concrete class name
+            in snake_case unless explicitly set.
+        label: Human-readable label derived from the concrete class name
+            unless explicitly set.
         checks: Labels of the conditions ``detect()`` tests, in order,
             drawn in diagrams.
         transitions: Declared transitions, mapping target state name
@@ -92,6 +92,16 @@ class StateDefinition:
     handoff: bool = False
     reobserve_before_act: bool | None = None
     priority: int = 0
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        """Derive each undeclared identity field from this subclass."""
+        super().__init_subclass__(**kwargs)
+        words = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", cls.__name__)
+        words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", words)
+        if "name" not in cls.__dict__:
+            cls.name = words.lower()
+        if "label" not in cls.__dict__:
+            cls.label = words.replace("_", " ")
 
 
 class State(StateDefinition, Generic[W, C]):

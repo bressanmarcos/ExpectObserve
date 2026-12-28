@@ -8,7 +8,6 @@ from expect_observe import Expect, Machine, State
 
 
 class Closed(State):
-    name = "closed"
     transitions = {"open": "opened"}
 
     def detect(self, door):
@@ -20,7 +19,6 @@ class Closed(State):
 
 
 class Open(State):
-    name = "open"
     final = True
 
     def detect(self, door):
@@ -33,7 +31,10 @@ print(machine.run({"open": False}, ctx={}).state)  # open
 
 It prints `open`. The pieces:
 
-- `name` identifies the state. Required, unique.
+- `name` identifies the state and must be unique. By default it is
+  derived from the class name in snake_case, so `HomePage` becomes
+  `home_page`. `label` defaults to a readable class name, `Home Page`.
+  Set either field explicitly to override it.
 - `detect(world)` reports whether the world is in this state. Here
   the world is a dict. In real code it is your page, robot, or file.
   The framework only hands it to your states.

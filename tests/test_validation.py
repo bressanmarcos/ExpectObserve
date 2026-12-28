@@ -94,9 +94,76 @@ def test_empty_machine_name_rejected():
         Machine("", states=[Ready()], poll=0)
 
 
-def test_state_without_name_rejected():
-    with pytest.raises(ValueError, match="non-empty name"):
-        Machine("demo", states=[Nameless()], poll=0)
+def test_state_without_name_is_derived():
+    machine = Machine("demo", states=[Nameless()], poll=0)
+    assert machine.states["nameless"].label == "Nameless"
+
+
+@pytest.mark.parametrize(
+    ("class_name", "name", "label"),
+    [
+        ("HomePage", "home_page", "Home Page"),
+        ("HTTPResponse", "http_response", "HTTP Response"),
+        ("Verify2FA", "verify2_fa", "Verify2 FA"),
+    ],
+)
+def test_identity_derived_from_class_name(class_name, name, label):
+    state = type(class_name, (State,), {"final": True})()
+    machine = Machine("demo", states=[state], poll=0)
+    assert state.name == name
+    assert state.label == label
+    assert machine.states[name] is state
+
+
+def test_explicit_fields_are_independent_and_subclasses_derive_their_own():
+    class ParentState(State):
+        name = "custom"
+        label = "Custom"
+        final = True
+
+    class ChildState(ParentState):
+        pass
+
+    class NamedState(ParentState):
+        name = "named"
+
+    class LabeledState(ParentState):
+        label = "Named label"
+
+    assert (ChildState.name, ChildState.label) == ("child_state", "Child State")
+    assert (NamedState.name, NamedState.label) == ("named", "Named State")
+    assert (LabeledState.name, LabeledState.label) == ("labeled_state", "Named label")
+
+    child = ChildState()
+    child.name = "instance_name"
+    child.label = "Instance label"
+    machine = Machine("demo", states=[child], poll=0)
+    assert machine.states["instance_name"].label == "Instance label"
+
+
+@pytest.mark.parametrize("field", ["name", "label"])
+@pytest.mark.parametrize("value", ["", None, 42])
+@pytest.mark.parametrize("instance_override", [False, True])
+def test_explicit_invalid_identity_is_rejected(field, value, instance_override):
+    attributes = {"final": True}
+    if not instance_override:
+        attributes[field] = value
+    state = type("InvalidState", (State,), attributes)()
+    if instance_override:
+        setattr(state, field, value)
+    with pytest.raises(ValueError, match=f"non-empty {field}"):
+        Machine("demo", states=[state], poll=0)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_duplicate_derived_and_explicit_names_rejected(explicit):
+    first = type("HomePage", (State,), {"final": True})()
+    attrs = {"final": True}
+    if explicit:
+        attrs["name"] = "home_page"
+    second = type("OtherPage" if explicit else "HomePage", (State,), attrs)()
+    with pytest.raises(ValueError, match="duplicate state name: 'home_page'"):
+        Machine("demo", states=[first, second], poll=0)
 
 
 def test_duplicate_state_names_rejected():
