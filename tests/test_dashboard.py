@@ -43,6 +43,7 @@ class Form(State):
 
 
 class Sent(State):
+    name = "sent"
     final = True
 
     def detect(self, world):

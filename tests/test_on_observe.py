@@ -100,6 +100,7 @@ def test_unknown_turns_report_unknown_observations() -> None:
 
 def test_unknown_observation_carries_near_misses() -> None:
     class Almost(State):
+        name = "almost"
         final = True
 
         def detect(self, world):
