@@ -1,12 +1,10 @@
 """Construction validation: bad definitions fail before any run."""
 
-import asyncio
-import inspect
 from typing import cast
 
 import pytest
 
-from expect_observe import Anomaly, AsyncMachine, Machine, Mode, State
+from expect_observe import Machine, Mode, State
 
 
 class Ready(State):
@@ -77,6 +75,8 @@ class StringChecks(State):
 
 
 def test_empty_sync_machine_constructs_and_observes_unknown():
+    from expect_observe import Anomaly
+
     machine = Machine("demo", states=[], poll=0, unknown_grace_cycles=0)
     with pytest.raises(Anomaly) as excinfo:
         machine.run(None, None)
@@ -84,6 +84,10 @@ def test_empty_sync_machine_constructs_and_observes_unknown():
 
 
 def test_empty_async_machine_constructs_and_observes_unknown():
+    import asyncio
+
+    from expect_observe import Anomaly, AsyncMachine
+
     machine = AsyncMachine("demo", states=[], poll=0, unknown_grace_cycles=0)
 
     async def run() -> None:
@@ -136,6 +140,10 @@ def test_no_final_state_stops_cleanly():
 
 
 def test_perpetual_interface_is_removed():
+    import inspect
+
+    from expect_observe import AsyncMachine
+
     assert "perpetual" not in inspect.signature(Machine).parameters
     assert "perpetual" not in inspect.signature(AsyncMachine).parameters
     assert not hasattr(Machine("demo", states=[], poll=0), "perpetual")

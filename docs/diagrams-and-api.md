@@ -75,6 +75,11 @@ each `transitions` value labels its edge.
 | `machine.to_mermaid()`, `machine.to_dot()`, `machine.to_svg()` | Diagrams from the definition and the store. |
 | `AsyncMachine(...)`, `await machine.run(...)`, `await machine.step(...)` | The async twin, built from `AsyncState` instances. |
 
+`should_stop` is checked only after a confirmed observation, not on
+unknown observations. An empty machine therefore cannot stop through
+`should_stop`; unknown grace, the resulting anomaly, and `max_cycles`
+still apply.
+
 `Machine[W, C]` and `AsyncMachine[W, C]` are generic over the world
 and context types, inferred from states declared as `State[W, C]` or
 `AsyncState[W, C]`; `run`, `step`, `observe`, and `matched` take

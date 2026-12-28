@@ -143,6 +143,36 @@ def test_zero_grace_raises_on_first_unknown() -> None:
     assert "unknown cycle 1 of 0 grace cycles" in excinfo.value.detail
 
 
+@pytest.mark.parametrize("kind", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("grace", "max_cycles", "anomaly_kind"),
+    [(2, 10, "unknown"), (5, 2, "max_cycles")],
+)
+def test_empty_machine_does_not_stop_on_unknown(
+    kind, grace, max_cycles, anomaly_kind
+) -> None:
+    stop_calls = []
+
+    def should_stop() -> bool:
+        stop_calls.append(True)
+        return True
+
+    settings: dict[str, Any] = {
+        "states": [],
+        "poll": 0,
+        "unknown_grace_cycles": grace,
+        "max_cycles": max_cycles,
+        "should_stop": should_stop,
+    }
+    with pytest.raises(Anomaly) as excinfo:
+        if kind == "sync":
+            Machine("empty", **settings).run(None, None)
+        else:
+            asyncio.run(AsyncMachine("empty", **settings).run(None, None))
+    assert excinfo.value.kind == anomaly_kind
+    assert stop_calls == []
+
+
 def test_negative_grace_refused() -> None:
     with pytest.raises(ValueError, match="unknown_grace_cycles"):
         Machine("demo", states=[Login(), Hub()], unknown_grace_cycles=-1, poll=0)

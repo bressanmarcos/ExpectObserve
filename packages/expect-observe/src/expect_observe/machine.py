@@ -354,6 +354,9 @@ class Machine(MachineBase, Generic[W, C]):
                 confirmed observation, before ``act()``. Returning true
                 ends the execution cleanly in the observed state, for
                 example from a signal handler flag or a queue shutdown.
+                It is not checked on unknown observations, so it cannot
+                stop an empty machine. Unknown grace and ``max_cycles``
+                still apply.
             sleep: Pause callback called with ``poll`` seconds
                 between cycles. The default is :func:`time.sleep`.
                 Pass a world-specific pause when waiting must pump
@@ -645,10 +648,12 @@ class Machine(MachineBase, Generic[W, C]):
         A machine without a final state continues cycling until
         ``should_stop`` stops it, still within this single execution,
         with handoff pauses continued the same way. The stop is checked
-        after each observation, before ``act()``, so
+        after each confirmed observation, before ``act()``, so
         a stopped execution returns :class:`Finished` in the last
         observed state and never acts on the way out. Anomalies raise
-        exactly as in any other execution.
+        exactly as in any other execution. With no states every
+        observation is unknown, so ``should_stop`` is never checked;
+        unknown grace and ``max_cycles`` still apply.
 
         Args:
             world: The observed object passed to ``detect()`` and

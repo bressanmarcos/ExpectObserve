@@ -38,8 +38,10 @@ print(result.state, ctx["ticks"])
 - Resting is legitimate here, so the guards that bound a finite task
   turn off explicitly: `timeout = None`, `max_acts_per_state=None`,
   `max_cycles=None`.
-- `should_stop` is checked after observation, before `act()`. The
+- `should_stop` is checked after a confirmed observation, before `act()`. The
   run ends cleanly there, or when a final state is observed.
+- An empty machine only observes unknown. It never checks `should_stop`;
+  unknown grace, the resulting anomaly, and `max_cycles` still apply.
 - Still one run. To watch again after stopping, build a fresh
   machine.
 

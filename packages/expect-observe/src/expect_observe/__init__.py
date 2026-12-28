@@ -115,7 +115,9 @@ report to the same host. The page separates them by
 A final state is optional: observing one ends the execution, while a
 machine without one continues until ``should_stop`` stops it or an
 existing guard or anomaly does. A machine with no states observes only
-unknown, subject to the same unknown grace and anomaly behavior.
+unknown: ``should_stop`` is checked only on a confirmed state, so it
+cannot stop an empty machine. Unknown grace, anomalies, and
+``max_cycles`` still apply.
 """
 
 from expect_observe.async_machine import AsyncMachine
