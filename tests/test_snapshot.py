@@ -150,3 +150,14 @@ def test_derived_identity_in_snapshot_and_diagrams() -> None:
         machine.to_dot()
     )
     assert "HTTPResponse</text>" in machine.to_svg()
+
+
+def test_async_instance_name_override_updates_snapshot_label() -> None:
+    class HomePage(AsyncState):
+        final = True
+
+    state = HomePage()
+    state.name = "custom"
+    snapshot = AsyncMachine("demo", states=[state], poll=0).snapshot()
+    assert snapshot.states[0].name == "custom"
+    assert snapshot.states[0].label == "custom"

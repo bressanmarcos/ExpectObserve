@@ -26,10 +26,11 @@ class StateDefinition:
     clean because each execution gets fresh instances from the builder.
 
     Attributes:
-        name: Unique state name, defaulting to the concrete class name
-            unless explicitly set.
-        label: Diagram label, defaulting to the concrete class name
-            unless explicitly set.
+        name: Unique state name, defaulting to the exact concrete class
+            name unless explicitly set.
+        label: Diagram label, defaulting to the resolved name unless
+            explicitly set. An instance-level name override also
+            updates this default.
         checks: Labels of the conditions ``detect()`` tests, in order,
             drawn in diagrams.
         transitions: Declared transitions, mapping target state name
@@ -84,6 +85,7 @@ class StateDefinition:
 
     name: StateName = ""
     label: str = ""
+    _label_is_derived = False
     checks: tuple[str, ...] = ()
     transitions: Mapping[StateName, str] = {}
     timeout: float | None = 120.0
@@ -97,8 +99,19 @@ class StateDefinition:
         super().__init_subclass__(**kwargs)
         if "name" not in cls.__dict__:
             cls.name = cls.__name__
-        if "label" not in cls.__dict__:
+        cls._label_is_derived = "label" not in cls.__dict__
+        if cls._label_is_derived:
             cls.label = cls.name
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Keep an omitted label aligned with an instance name override."""
+        object.__setattr__(self, name, value)
+        if (
+            name == "name"
+            and type(self)._label_is_derived
+            and "label" not in self.__dict__
+        ):
+            object.__setattr__(self, "label", value)
 
 
 class State(StateDefinition, Generic[W, C]):

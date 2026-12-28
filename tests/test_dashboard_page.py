@@ -52,30 +52,30 @@ def test_empty_dashboard_page() -> None:
 
 
 def test_derived_label_renders_in_dashboard() -> None:
-    class HTTPResponse(State):
+    class HomePage(State):
         final = True
 
         def detect(self, world):
             return True
 
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
-        machine = Machine("derived", states=[HTTPResponse()], poll=0)
+        state = HomePage()
+        state.name = "custom"
+        machine = Machine("derived", states=[state], poll=0)
         reporter = DashboardReporter(machine, url=server.url)
-        assert machine.run({}, {}) == Finished("HTTPResponse")
+        assert machine.run({}, {}) == Finished("custom")
         assert reporter.close(timeout=5)
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.goto(server.url)
         page.get_by_role("heading", name="derived").wait_for()
-        assert page.locator(".evidence-group.observed h4").inner_text() == (
-            "HTTPResponse"
-        )
+        assert page.locator(".evidence-group.observed h4").inner_text() == ("custom")
         assert (
             page.evaluate(
                 """() => document.getElementById('graph')._cyreg.cy
-                .getElementById('state:HTTPResponse').data('label')"""
+                .getElementById('state:custom').data('label')"""
             )
-            == "HTTPResponse\nfinal"
+            == "custom\nfinal"
         )
         browser.close()
 
@@ -370,7 +370,7 @@ def test_ambiguous_and_detector_error_are_named() -> None:
         chip_class = page.locator(".record-chip").first.get_attribute("class")
         assert chip_class is not None and "ambiguous" in chip_class
         tied = page.locator(".evidence-group.ambiguous h4")
-        assert tied.all_inner_texts() == ["Left", "Right"]
+        assert tied.all_inner_texts() == ["left", "right"]
         lit = page.evaluate(
             """() => document.getElementById('graph')._cyreg.cy
               .nodes('.ambiguous').map(node => node.id()).sort()"""

@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-from expect_observe import AsyncMachine, AsyncState, Machine, Mode, State
+from expect_observe import Machine, Mode, State
 
 
 class Ready(State):
@@ -107,12 +107,13 @@ def test_state_without_name_is_derived():
         ("Verify2FA", "Verify2FA", "Verify2FA"),
     ],
 )
-@pytest.mark.parametrize(
-    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
-)
-def test_identity_derived_from_class_name(
-    class_name, name, label, state_type, machine_type
-):
+@pytest.mark.parametrize("async_state", [False, True])
+def test_identity_derived_from_class_name(class_name, name, label, async_state):
+    from expect_observe import AsyncMachine, AsyncState
+
+    state_type, machine_type = (
+        (AsyncState, AsyncMachine) if async_state else (State, Machine)
+    )
     state = type(class_name, (state_type,), {"final": True})()
     machine = machine_type("demo", states=[state], poll=0)
     assert state.name == name
@@ -150,14 +151,17 @@ def test_explicit_fields_are_independent_and_subclasses_derive_their_own():
 
 
 @pytest.mark.parametrize("field", ["name", "label"])
-@pytest.mark.parametrize("value", ["", None, 42])
+@pytest.mark.parametrize("value", ["", " ", None, 42])
 @pytest.mark.parametrize("instance_override", [False, True])
-@pytest.mark.parametrize(
-    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
-)
+@pytest.mark.parametrize("async_state", [False, True])
 def test_explicit_invalid_identity_is_rejected(
-    field, value, instance_override, state_type, machine_type
+    field, value, instance_override, async_state
 ):
+    from expect_observe import AsyncMachine, AsyncState
+
+    state_type, machine_type = (
+        (AsyncState, AsyncMachine) if async_state else (State, Machine)
+    )
     attributes = {"final": True}
     if not instance_override:
         attributes[field] = value
@@ -169,12 +173,13 @@ def test_explicit_invalid_identity_is_rejected(
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-@pytest.mark.parametrize(
-    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
-)
-def test_duplicate_derived_and_explicit_names_rejected(
-    explicit, state_type, machine_type
-):
+@pytest.mark.parametrize("async_state", [False, True])
+def test_duplicate_derived_and_explicit_names_rejected(explicit, async_state):
+    from expect_observe import AsyncMachine, AsyncState
+
+    state_type, machine_type = (
+        (AsyncState, AsyncMachine) if async_state else (State, Machine)
+    )
     first = type("HomePage", (state_type,), {"final": True})()
     attrs = {"final": True}
     if explicit:
@@ -234,3 +239,15 @@ def test_states_indexed_by_name_in_order():
     machine = Machine("demo", states=[NoFinal(), Ready()], poll=0)
     assert list(machine.states) == ["no_final", "ready"]
     assert isinstance(machine.states["ready"], Ready)
+
+
+def test_identity_values_with_internal_spaces_are_valid():
+    class CustomState(State):
+        name = "custom state"
+        label = "Human readable label"
+        final = True
+
+    machine = Machine("demo", states=[CustomState()], poll=0)
+    snapshot = machine.snapshot()
+    assert list(machine.states) == ["custom state"]
+    assert snapshot.states[0].label == "Human readable label"

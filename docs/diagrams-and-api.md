@@ -61,7 +61,9 @@ each `transitions` value labels its edge.
 Each concrete subclass defaults `name` to its exact class name and
 defaults `label` to the resolved name. An explicit `name` therefore
 also becomes the default label; an explicit `label` overrides that
-default. Class or instance values must be non-empty strings.
+default, including when the name is overridden on the instance. Names
+and labels must contain a non-whitespace character; internal spaces
+are allowed.
 
 ## Machine
 

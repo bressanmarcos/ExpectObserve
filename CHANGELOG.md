@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Breaking: state labels must contain a non-whitespace character, so
+  the previously accepted `label=""` is rejected. When omitted, a
+  label follows the resolved state name, including instance-level
+  name overrides. Resolved labels now appear in snapshots.
+
 ## [0.8.0]
 
 - Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`

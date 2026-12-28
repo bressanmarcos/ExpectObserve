@@ -117,6 +117,32 @@ def test_world_needs_no_framework_surface():
     assert machine.run({"screen": "start"}, ctx={}) == Finished("end")
 
 
+def test_instance_name_override_updates_only_an_omitted_label():
+    class HomePage(State):
+        final = True
+
+        def detect(self, world):
+            return True
+
+    class ExplicitLabel(State):
+        label = "ExplicitLabel"
+        final = True
+
+        def detect(self, world):
+            return True
+
+    state = HomePage()
+    state.name = "custom state"
+    machine = Machine("instance-label", states=[state], poll=0)
+    assert state.label == "custom state"
+    assert machine.snapshot().states[0].label == "custom state"
+
+    explicit = ExplicitLabel()
+    explicit.name = "custom explicit"
+    machine = Machine("explicit-label", states=[explicit], poll=0)
+    assert explicit.label == "ExplicitLabel"
+
+
 def test_derived_names_work_with_strict_transitions_and_callbacks():
     class HomePage(State):
         transitions = {"HTTPResponse": "submit"}
