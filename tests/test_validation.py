@@ -136,7 +136,7 @@ def test_explicit_fields_are_independent_and_subclasses_derive_their_own():
         label = "Named label"
 
     assert (ChildState.name, ChildState.label) == ("ChildState", "ChildState")
-    assert (NamedState.name, NamedState.label) == ("named", "NamedState")
+    assert (NamedState.name, NamedState.label) == ("named", "named")
     assert (LabeledState.name, LabeledState.label) == (
         "LabeledState",
         "Named label",

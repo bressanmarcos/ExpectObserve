@@ -98,7 +98,7 @@ class StateDefinition:
         if "name" not in cls.__dict__:
             cls.name = cls.__name__
         if "label" not in cls.__dict__:
-            cls.label = cls.__name__
+            cls.label = cls.name
 
 
 class State(StateDefinition, Generic[W, C]):

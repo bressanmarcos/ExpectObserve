@@ -73,7 +73,7 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
             ),
             StateSnapshot(
                 name="review",
-                label="Review",
+                label="review",
                 checks=(),
                 priority=0,
                 final=False,
@@ -81,7 +81,7 @@ def test_snapshot_carries_declared_shape_and_config() -> None:
             ),
             StateSnapshot(
                 name="sent",
-                label="Sent",
+                label="sent",
                 checks=(),
                 priority=0,
                 final=True,

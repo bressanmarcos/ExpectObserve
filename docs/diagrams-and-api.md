@@ -49,7 +49,7 @@ each `transitions` value labels its edge.
 | Attribute | Default | Meaning |
 | --- | --- | --- |
 | `name` | Exact class name | Unique state name. |
-| `label` | Exact class name | Diagram label. |
+| `label` | Resolved state name | Diagram label. |
 | `checks` | `()` | Labels of the conditions `detect()` tests. |
 | `transitions` | `{}` | Target name to diagram label. `"*"` permits any valid destination; a named target beside it keeps its label. |
 | `timeout` | `120.0` | Seconds in the state before a `timeout` anomaly. `None` off. |
@@ -58,10 +58,10 @@ each `transitions` value labels its edge.
 | `reobserve_before_act` | `None`, inherit | Run `detect()` again right before `act()`; abort when it no longer matches. `False` off for this state, `True` on even if the machine turned it off. |
 | `priority` | `0` | Precedence when several states match. Only the ordering matters, negatives allowed, no value special. Highest wins the tie before history and expectation; crossing priority dispenses with declared edges in strict mode, equal priority does not. |
 
-Each concrete subclass defaults both `name` and `label` to its exact
-class name. For example, `HTTPResponse` remains `HTTPResponse` for both.
-Explicit class or instance values override the corresponding default
-and must be non-empty strings.
+Each concrete subclass defaults `name` to its exact class name and
+defaults `label` to the resolved name. An explicit `name` therefore
+also becomes the default label; an explicit `label` overrides that
+default. Class or instance values must be non-empty strings.
 
 ## Machine
 
