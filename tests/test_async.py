@@ -158,6 +158,54 @@ def test_handoff_pause_and_continue(kind):
         drive(kind, machine, "run", world, ctx)
 
 
+def test_derived_async_identities_run_through_handoff_and_callbacks():
+    class HomePage(AsyncState):
+        transitions = {"verify2_fa": "verify"}
+
+        async def detect(self, world):
+            return world["stage"] == "home"
+
+        async def act(self, world, ctx):
+            world["stage"] = "verify"
+            return Expect("verify2_fa")
+
+    class Verify2FA(AsyncState):
+        handoff = True
+
+        async def detect(self, world):
+            return world["stage"] == "verify"
+
+    class HTTPResponse(AsyncState):
+        final = True
+
+        async def detect(self, world):
+            return world["stage"] == "done"
+
+    async def main():
+        machine = AsyncMachine(
+            "demo", states=[HomePage(), Verify2FA(), HTTPResponse()], poll=0
+        )
+        observed = []
+
+        async def collect(observation):
+            observed.append(observation.observed)
+
+        machine.on_observe(collect)
+        world = {"stage": "home"}
+        assert await machine.run(world, {}) == Paused("verify2_fa")
+        world["stage"] = "done"
+        assert await machine.run(world, {}) == Finished("http_response")
+        assert observed == ["home_page", "verify2_fa", "http_response"]
+        assert [s.label for s in machine.snapshot().states] == [
+            "Home Page",
+            "Verify2 FA",
+            "HTTP Response",
+        ]
+        assert 'state "Verify2 FA" as verify2_fa' in machine.to_mermaid()
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("kind", ["sync", "async"])
 def test_on_handoff_resolves_inline(kind):
     machine = build(kind)

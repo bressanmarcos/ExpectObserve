@@ -136,3 +136,17 @@ def test_async_machine_snapshot_is_the_same_value() -> None:
     assert snapshot.transitions == (
         TransitionSnapshot(source="loading", target="ready", label=""),
     )
+
+
+def test_derived_identity_in_snapshot_and_diagrams() -> None:
+    class HTTPResponse(State):
+        final = True
+
+    machine = Machine("demo", states=[HTTPResponse()], poll=0)
+    state = machine.snapshot().states[0]
+    assert (state.name, state.label) == ("http_response", "HTTP Response")
+    assert 'state "HTTP Response" as http_response' in machine.to_mermaid()
+    assert 'http_response [shape=doublecircle, label="HTTP Response"]' in (
+        machine.to_dot()
+    )
+    assert "HTTP Response</text>" in machine.to_svg()

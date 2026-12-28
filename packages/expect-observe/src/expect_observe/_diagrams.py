@@ -188,7 +188,9 @@ def to_dot(
                 f'(priority {s.priority})"];'
             )
         else:
-            lines.append(f"    {s.name} [shape={shape}];")
+            lines.append(
+                f'    {s.name} [shape={shape}, label="{_dot_label(s.label)}"];'
+            )
     for src, dst in sorted(static):
         label = _edge_label(states, src, dst)
         suffix = f' [label="{_dot_label(label)}"]' if label else ""

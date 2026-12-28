@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-from expect_observe import Machine, Mode, State
+from expect_observe import AsyncMachine, AsyncState, Machine, Mode, State
 
 
 class Ready(State):
@@ -107,9 +107,14 @@ def test_state_without_name_is_derived():
         ("Verify2FA", "verify2_fa", "Verify2 FA"),
     ],
 )
-def test_identity_derived_from_class_name(class_name, name, label):
-    state = type(class_name, (State,), {"final": True})()
-    machine = Machine("demo", states=[state], poll=0)
+@pytest.mark.parametrize(
+    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
+)
+def test_identity_derived_from_class_name(
+    class_name, name, label, state_type, machine_type
+):
+    state = type(class_name, (state_type,), {"final": True})()
+    machine = machine_type("demo", states=[state], poll=0)
     assert state.name == name
     assert state.label == label
     assert machine.states[name] is state
@@ -144,26 +149,36 @@ def test_explicit_fields_are_independent_and_subclasses_derive_their_own():
 @pytest.mark.parametrize("field", ["name", "label"])
 @pytest.mark.parametrize("value", ["", None, 42])
 @pytest.mark.parametrize("instance_override", [False, True])
-def test_explicit_invalid_identity_is_rejected(field, value, instance_override):
+@pytest.mark.parametrize(
+    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
+)
+def test_explicit_invalid_identity_is_rejected(
+    field, value, instance_override, state_type, machine_type
+):
     attributes = {"final": True}
     if not instance_override:
         attributes[field] = value
-    state = type("InvalidState", (State,), attributes)()
+    state = type("InvalidState", (state_type,), attributes)()
     if instance_override:
         setattr(state, field, value)
     with pytest.raises(ValueError, match=f"non-empty {field}"):
-        Machine("demo", states=[state], poll=0)
+        machine_type("demo", states=[state], poll=0)
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_duplicate_derived_and_explicit_names_rejected(explicit):
-    first = type("HomePage", (State,), {"final": True})()
+@pytest.mark.parametrize(
+    ("state_type", "machine_type"), [(State, Machine), (AsyncState, AsyncMachine)]
+)
+def test_duplicate_derived_and_explicit_names_rejected(
+    explicit, state_type, machine_type
+):
+    first = type("HomePage", (state_type,), {"final": True})()
     attrs = {"final": True}
     if explicit:
         attrs["name"] = "home_page"
-    second = type("OtherPage" if explicit else "HomePage", (State,), attrs)()
+    second = type("OtherPage" if explicit else "HomePage", (state_type,), attrs)()
     with pytest.raises(ValueError, match="duplicate state name: 'home_page'"):
-        Machine("demo", states=[first, second], poll=0)
+        machine_type("demo", states=[first, second], poll=0)
 
 
 def test_duplicate_state_names_rejected():

@@ -51,6 +51,35 @@ def test_empty_dashboard_page() -> None:
         browser.close()
 
 
+def test_derived_label_renders_in_dashboard() -> None:
+    class HTTPResponse(State):
+        final = True
+
+        def detect(self, world):
+            return True
+
+    with DashboardServer(port=0) as server, sync_playwright() as playwright:
+        machine = Machine("derived", states=[HTTPResponse()], poll=0)
+        reporter = DashboardReporter(machine, url=server.url)
+        assert machine.run({}, {}) == Finished("http_response")
+        assert reporter.close(timeout=5)
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(server.url)
+        page.get_by_role("heading", name="derived").wait_for()
+        assert page.locator(".evidence-group.observed h4").inner_text() == (
+            "HTTP Response"
+        )
+        assert (
+            page.evaluate(
+                """() => document.getElementById('graph')._cyreg.cy
+                .getElementById('state:http_response').data('label')"""
+            )
+            == "HTTP Response\nfinal"
+        )
+        browser.close()
+
+
 def test_reported_run_and_cycle_timeline() -> None:
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
         report_demo(server)
