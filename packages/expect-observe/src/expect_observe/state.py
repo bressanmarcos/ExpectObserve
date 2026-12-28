@@ -29,8 +29,7 @@ class StateDefinition:
         name: Unique state name, defaulting to the exact concrete class
             name unless explicitly set.
         label: Diagram label, defaulting to the resolved name unless
-            explicitly set. An instance-level name override also
-            updates this default.
+            explicitly set.
         checks: Labels of the conditions ``detect()`` tests, in order,
             drawn in diagrams.
         transitions: Declared transitions, mapping target state name
@@ -77,15 +76,15 @@ class StateDefinition:
             ``None`` lets the next cycle observe the remaining
             reality with no bias.
 
-    The attributes are class-level definition. A parametrized state
-    whose name or transitions vary per use may assign them on the
-    instance in ``__init__`` instead; the machine reads them from
-    the instance either way.
+    The attributes are class-level definitions. A parametrized state
+    whose transitions vary per use may assign them on the instance in
+    ``__init__`` instead; the machine reads transitions from the
+    instance either way. The state name and label are resolved at the
+    class level.
     """
 
     name: StateName = ""
     label: str = ""
-    _label_is_derived = False
     checks: tuple[str, ...] = ()
     transitions: Mapping[StateName, str] = {}
     timeout: float | None = 120.0
@@ -99,19 +98,8 @@ class StateDefinition:
         super().__init_subclass__(**kwargs)
         if "name" not in cls.__dict__:
             cls.name = cls.__name__
-        cls._label_is_derived = "label" not in cls.__dict__
-        if cls._label_is_derived:
+        if "label" not in cls.__dict__:
             cls.label = cls.name
-
-    def __setattr__(self, name: str, value: object) -> None:
-        """Keep an omitted label aligned with an instance name override."""
-        object.__setattr__(self, name, value)
-        if (
-            name == "name"
-            and type(self)._label_is_derived
-            and "label" not in self.__dict__
-        ):
-            object.__setattr__(self, "label", value)
 
 
 class State(StateDefinition, Generic[W, C]):

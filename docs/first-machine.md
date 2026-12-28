@@ -33,8 +33,8 @@ It prints `Open`. The pieces:
 
 - `name` identifies the state and must be unique. By default it is
   the exact concrete class name, so `HomePage` stays `HomePage`.
-  `label` defaults to the resolved name, including an instance-level
-  name override. Set either field explicitly to override its default.
+  `label` defaults to the resolved class-level name. Set either field
+  explicitly to override its default.
 - `detect(world)` reports whether the world is in this state. Here
   the world is a dict. In real code it is your page, robot, or file.
   The framework only hands it to your states.

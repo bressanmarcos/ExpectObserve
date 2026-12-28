@@ -206,24 +206,6 @@ def test_derived_async_identities_run_through_handoff_and_callbacks():
     asyncio.run(main())
 
 
-def test_async_instance_name_override_updates_omitted_label():
-    class HomePage(AsyncState):
-        final = True
-
-        async def detect(self, world):
-            return True
-
-    async def main():
-        state = HomePage()
-        state.name = "custom state"
-        machine = AsyncMachine("demo", states=[state], poll=0)
-        assert state.label == "custom state"
-        assert machine.snapshot().states[0].label == "custom state"
-        assert await machine.run({}, {}) == Finished("custom state")
-
-    asyncio.run(main())
-
-
 @pytest.mark.parametrize("kind", ["sync", "async"])
 def test_on_handoff_resolves_inline(kind):
     machine = build(kind)

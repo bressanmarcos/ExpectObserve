@@ -8,8 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Breaking: state labels must contain a non-whitespace character, so
   the previously accepted `label=""` is rejected. When omitted, a
-  label follows the resolved state name, including instance-level
-  name overrides. Resolved labels now appear in snapshots.
+  label follows the resolved class-level name. Resolved labels now
+  appear in snapshots.
 
 ## [0.8.0]
 

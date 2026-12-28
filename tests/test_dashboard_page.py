@@ -53,15 +53,14 @@ def test_empty_dashboard_page() -> None:
 
 def test_derived_label_renders_in_dashboard() -> None:
     class HomePage(State):
+        name = "custom"
         final = True
 
         def detect(self, world):
             return True
 
     with DashboardServer(port=0) as server, sync_playwright() as playwright:
-        state = HomePage()
-        state.name = "custom"
-        machine = Machine("derived", states=[state], poll=0)
+        machine = Machine("derived", states=[HomePage()], poll=0)
         reporter = DashboardReporter(machine, url=server.url)
         assert machine.run({}, {}) == Finished("custom")
         assert reporter.close(timeout=5)
