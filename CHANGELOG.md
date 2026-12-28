@@ -12,6 +12,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   machines observe unknown; existing unknown grace and cycle limits
   still apply. Observing a final state still ends the execution.
 
+- State subclasses may omit `name` and `label`: an omitted name is
+  the exact concrete class name, and an omitted label follows the
+  resolved class-level name. Explicit class-level values still win.
+  Breaking: names and labels must contain a non-whitespace
+  character, so the previously accepted `label=""` is rejected.
+  Resolved labels now appear in snapshots.
+
 ## [0.8.0]
 
 - Breaking: `resume()` and `ResumeNotAllowed` are gone. `run()`
