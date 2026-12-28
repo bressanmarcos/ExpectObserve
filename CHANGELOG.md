@@ -6,10 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- Breaking: state labels must contain a non-whitespace character, so
-  the previously accepted `label=""` is rejected. When omitted, a
-  label follows the resolved class-level name. Resolved labels now
-  appear in snapshots.
+- Breaking: `perpetual` is removed from `Machine`, `AsyncMachine`,
+  machine properties, snapshots, and dashboard payloads. Machines
+  may have no states or no final state without an opt-in. Empty
+  machines observe unknown; existing unknown grace and cycle limits
+  still apply. Observing a final state still ends the execution.
 
 ## [0.8.0]
 
